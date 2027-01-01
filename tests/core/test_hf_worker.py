@@ -5,38 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from llm_conceptual_modeling.common.hf_transformers import DecodingConfig, RuntimeProfile
 from llm_conceptual_modeling.common.spec_codec import deserialize_spec, serialize_spec
 from llm_conceptual_modeling.hf_experiments import HFRunSpec
 from llm_conceptual_modeling.hf_worker import main, serve_request_queue
 from llm_conceptual_modeling.hf_worker.request import enqueue_worker_request, load_worker_request
+from tests.core.hf_builders import make_spec
 
 
 def test_hf_worker_writes_worker_state_before_running(monkeypatch, tmp_path: Path) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=RuntimeProfile(
-            device="cuda",
-            dtype="bfloat16",
-            quantization="none",
-            supports_thinking_toggle=False,
-            context_limit=4096,
-        ),
-    )
+    spec = make_spec()
     spec_json = tmp_path / "spec.json"
     result_json = tmp_path / "result.json"
     run_dir = tmp_path / "run"
@@ -93,30 +70,10 @@ def test_persistent_hf_worker_serves_two_requests_with_one_model_load(
     cache_release_calls = {"count": 0}
     served_pairs: list[str] = []
 
-    def make_spec(pair_name: str) -> HFRunSpec:
-        return HFRunSpec(
-            algorithm="algo1",
-            model="allenai/Olmo-3-7B-Instruct",
-            embedding_model="Qwen/Qwen3-Embedding-0.6B",
-            decoding=DecodingConfig(algorithm="greedy"),
-            replication=0,
+    def make_pair_spec(pair_name: str) -> HFRunSpec:
+        return make_spec(
             pair_name=pair_name,
-            condition_bits="00000",
-            condition_label="greedy",
-            prompt_factors={},
             raw_context={"pair_name": pair_name, "Repetition": 0},
-            input_payload={
-                "subgraph1": [("alpha", "beta")],
-                "subgraph2": [("gamma", "delta")],
-                "graph": [("alpha", "gamma")],
-            },
-            runtime_profile=RuntimeProfile(
-                device="cuda",
-                dtype="bfloat16",
-                quantization="none",
-                supports_thinking_toggle=False,
-                context_limit=4096,
-            ),
         )
 
     def queue_request(index: int, pair_name: str) -> tuple[Path, Path]:
@@ -124,7 +81,9 @@ def test_persistent_hf_worker_serves_two_requests_with_one_model_load(
         run_dir.mkdir()
         spec_json = run_dir / "spec.json"
         result_json = run_dir / "result.json"
-        spec_json.write_text(json.dumps(serialize_spec(make_spec(pair_name))), encoding="utf-8")
+        spec_json.write_text(
+            json.dumps(serialize_spec(make_pair_spec(pair_name))), encoding="utf-8"
+        )
         request_json = queue_dir / f"{index:04d}.request.json"
         request_json.write_text(
             json.dumps(
@@ -206,30 +165,10 @@ def test_persistent_hf_worker_skips_stale_finished_requests(
     build_calls = {"count": 0}
     executed_runs: list[str] = []
 
-    def make_spec(pair_name: str) -> HFRunSpec:
-        return HFRunSpec(
-            algorithm="algo1",
-            model="allenai/Olmo-3-7B-Instruct",
-            embedding_model="Qwen/Qwen3-Embedding-0.6B",
-            decoding=DecodingConfig(algorithm="greedy"),
-            replication=0,
+    def make_pair_spec(pair_name: str) -> HFRunSpec:
+        return make_spec(
             pair_name=pair_name,
-            condition_bits="00000",
-            condition_label="greedy",
-            prompt_factors={},
             raw_context={"pair_name": pair_name, "Repetition": 0},
-            input_payload={
-                "subgraph1": [("alpha", "beta")],
-                "subgraph2": [("gamma", "delta")],
-                "graph": [("alpha", "gamma")],
-            },
-            runtime_profile=RuntimeProfile(
-                device="cuda",
-                dtype="bfloat16",
-                quantization="none",
-                supports_thinking_toggle=False,
-                context_limit=4096,
-            ),
         )
 
     def write_finished_run(run_dir: Path, result_json: Path) -> None:
@@ -274,7 +213,7 @@ def test_persistent_hf_worker_skips_stale_finished_requests(
     active_run_dir = tmp_path / "active_run"
     active_run_dir.mkdir()
     active_result_json = active_run_dir / "worker_result.json"
-    active_spec = make_spec("sg2_sg3")
+    active_spec = make_pair_spec("sg2_sg3")
     (active_run_dir / "spec.json").write_text(
         json.dumps(serialize_spec(active_spec)),
         encoding="utf-8",
@@ -347,30 +286,7 @@ def test_persistent_hf_worker_recovers_claimed_unfinished_requests(
 
     run_dir = tmp_path / "unfinished_run"
     run_dir.mkdir()
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=RuntimeProfile(
-            device="cuda",
-            dtype="bfloat16",
-            quantization="none",
-            supports_thinking_toggle=False,
-            context_limit=4096,
-        ),
-    )
+    spec = make_spec()
     spec_json = run_dir / "spec.json"
     result_json = run_dir / "worker_result.json"
     spec_json.write_text(json.dumps(serialize_spec(spec)), encoding="utf-8")
@@ -434,30 +350,7 @@ def test_worker_request_round_trips_shared_queue_artifacts(tmp_path: Path) -> No
     queue_dir.mkdir()
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=RuntimeProfile(
-            device="cuda",
-            dtype="bfloat16",
-            quantization="none",
-            supports_thinking_toggle=False,
-            context_limit=4096,
-        ),
-    )
+    spec = make_spec()
 
     enqueued = enqueue_worker_request(
         queue_dir=queue_dir,
@@ -478,29 +371,7 @@ def test_worker_request_round_trips_shared_queue_artifacts(tmp_path: Path) -> No
 
 
 def test_deserialize_spec_ignores_malformed_seed_values() -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=RuntimeProfile(
-            device="cuda",
-            dtype="bfloat16",
-            quantization="none",
-            supports_thinking_toggle=False,
-            context_limit=4096,
-        ),
+    spec = make_spec(
         base_seed=11,
         seed=13,
     )
@@ -515,25 +386,8 @@ def test_deserialize_spec_ignores_malformed_seed_values() -> None:
 
 
 def test_spec_codec_roundtrips_graph_source() -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
+    spec = make_spec(
         input_payload={"subgraph1": [], "subgraph2": [], "graph": []},
-        runtime_profile=RuntimeProfile(
-            device="cuda",
-            dtype="bfloat16",
-            quantization="none",
-            supports_thinking_toggle=False,
-            context_limit=4096,
-        ),
         graph_source="babs_johnson",
     )
 
@@ -545,30 +399,7 @@ def test_spec_codec_roundtrips_graph_source() -> None:
 
 
 def test_deserialize_spec_rejects_boolean_replication_value() -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=RuntimeProfile(
-            device="cuda",
-            dtype="bfloat16",
-            quantization="none",
-            supports_thinking_toggle=False,
-            context_limit=4096,
-        ),
-    )
+    spec = make_spec()
     payload = serialize_spec(spec)
     payload["replication"] = True
 

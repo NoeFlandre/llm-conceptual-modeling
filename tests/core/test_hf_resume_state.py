@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from llm_conceptual_modeling.common.hf_transformers import DecodingConfig, RuntimeProfile
+from llm_conceptual_modeling.common.hf_transformers import DecodingConfig
 from llm_conceptual_modeling.hf_batch.types import HFRunSpec
 from llm_conceptual_modeling.hf_state.resume_state import (
     _should_defer_failure_kind,
@@ -17,16 +17,7 @@ from llm_conceptual_modeling.hf_state.resume_state import (
     order_planned_specs_for_resume,
     resume_priority_key,
 )
-
-
-def _runtime_profile() -> RuntimeProfile:
-    return RuntimeProfile(
-        supports_thinking_toggle=False,
-        quantization="none",
-        device="cuda",
-        dtype="bfloat16",
-        context_limit=None,
-    )
+from tests.core.hf_builders import make_runtime_profile, make_spec
 
 
 def _make_spec(
@@ -42,21 +33,18 @@ def _make_spec(
     resolved_context_policy: dict[str, object] = dict(
         context_policy or {"resume_pass_mode": "throughput"}
     )
-    return HFRunSpec(
+    return make_spec(
         algorithm=algorithm,
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         pair_name=pair_name,
         condition_bits=condition_bits,
         condition_label=condition_label,
         replication=replication,
-        prompt_factors={},
         prompt_bundle=None,
         decoding=DecodingConfig(algorithm=decoding_algorithm, temperature=0.0),
         input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
         raw_context={"pair_name": pair_name, "Repetition": replication},
         seed=1,
-        runtime_profile=_runtime_profile(),
+        runtime_profile=make_runtime_profile(context_limit=None),
         max_new_tokens_by_schema={"edge_list": 32, "vote_list": 16, "label_list": 16},
         context_policy=resolved_context_policy,
     )

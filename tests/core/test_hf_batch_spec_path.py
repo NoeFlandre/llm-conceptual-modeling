@@ -4,55 +4,26 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from llm_conceptual_modeling.common.hf_transformers import DecodingConfig, RuntimeProfile
+from llm_conceptual_modeling.common.hf_transformers import DecodingConfig
 from llm_conceptual_modeling.hf_batch.types import HFRunSpec
-
-
-def _runtime_profile() -> RuntimeProfile:
-    return RuntimeProfile(
-        device="cuda",
-        dtype="bfloat16",
-        quantization="none",
-        supports_thinking_toggle=False,
-        context_limit=4096,
-    )
+from tests.core.hf_builders import make_spec
 
 
 def _greedy_spec() -> HFRunSpec:
-    return HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
-    )
+    return make_spec()
 
 
 def _beam_spec() -> HFRunSpec:
-    return HFRunSpec(
+    return make_spec(
         algorithm="algo2",
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         decoding=DecodingConfig(algorithm="beam", num_beams=2),
         replication=1,
         pair_name="sg2_sg3",
         condition_bits="000000",
         condition_label="beam_num_beams_2",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 1},
         input_payload={"subgraph1": [], "subgraph2": [], "graph": []},
-        runtime_profile=_runtime_profile(),
     )
 
 
