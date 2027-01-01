@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -1314,7 +1315,7 @@ def test_run_paper_batch_writes_live_batch_status_file(
         lambda output_root, summary_frame: (output_root, summary_frame),
     )
 
-    observed: list[tuple[str, dict[str, object]]] = []
+    observed: list[tuple[str, dict[str, Any]]] = []
 
     def runtime_factory(spec):
         # Assert after the batch: a failure raised here would only be recorded as a failed run.
