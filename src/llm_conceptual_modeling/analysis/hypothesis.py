@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 import pandas as pd
 from scipy.stats import ttest_rel
@@ -15,9 +15,25 @@ def write_paired_factor_hypothesis_tests(
     pair_by: list[str],
     metrics: list[str],
 ) -> None:
+    output = build_paired_factor_hypothesis_tests(
+        ((str(path), pd.read_csv(path)) for path in input_csv_paths),
+        factor=factor,
+        pair_by=pair_by,
+        metrics=metrics,
+    )
+    output.to_csv(output_csv_path, index=False)
+
+
+def build_paired_factor_hypothesis_tests(
+    source_frames: Iterable[tuple[str, pd.DataFrame]],
+    *,
+    factor: str,
+    pair_by: list[str],
+    metrics: list[str],
+) -> pd.DataFrame:
+    """Test each `(source_input, dataframe)` pair without modifying the dataframe."""
     frames: list[pd.DataFrame] = []
-    for input_csv_path in input_csv_paths:
-        dataframe = pd.read_csv(input_csv_path)
+    for source_input, dataframe in source_frames:
         assert_required_columns(dataframe, [factor], label="factor columns")
         assert_required_columns(dataframe, pair_by, label="pair-by columns")
         assert_required_columns(dataframe, metrics, label="metric columns")
@@ -28,7 +44,6 @@ def write_paired_factor_hypothesis_tests(
                 f"Factor column '{factor}' must have exactly two non-null levels, found {levels}"
             )
 
-        source_input = str(input_csv_path)
         for metric in metrics:
             pair_frame = _build_pair_frame(dataframe, factor=factor, pair_by=pair_by, metric=metric)
             low_values = pair_frame["value_low"]
@@ -74,7 +89,7 @@ def write_paired_factor_hypothesis_tests(
     output["p_value_adjusted"] = _benjamini_hochberg(output["p_value"].tolist())
     output["correction_method"] = "benjamini-hochberg"
     output["test_family"] = "repeated-measures-anova-equivalent"
-    output.to_csv(output_csv_path, index=False)
+    return output
 
 
 def _build_pair_frame(

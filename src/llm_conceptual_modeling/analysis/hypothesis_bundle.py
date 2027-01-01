@@ -13,7 +13,7 @@ from llm_conceptual_modeling.analysis._hypothesis_outputs import (
     write_hypothesis_bundle_outputs,
 )
 from llm_conceptual_modeling.analysis._stability_helpers import _slugify
-from llm_conceptual_modeling.analysis.hypothesis import write_paired_factor_hypothesis_tests
+from llm_conceptual_modeling.analysis.hypothesis import build_paired_factor_hypothesis_tests
 from llm_conceptual_modeling.common.types import PathLike
 
 
@@ -245,6 +245,7 @@ def write_hypothesis_testing_bundle(
                 f"No evaluated CSVs found for {algorithm_spec.algorithm} under {results_root}"
             )
 
+        source_frames = [(str(path), pd.read_csv(path)) for path in input_paths]
         algorithm_output_dir = output_dir_path / algorithm_spec.algorithm
         algorithm_output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -257,13 +258,12 @@ def write_hypothesis_testing_bundle(
             significance_summary_path = factor_output_dir / "significance_summary.csv"
             factor_overview_path = factor_output_dir / "factor_overview.csv"
 
-            write_paired_factor_hypothesis_tests(
-                [str(path) for path in input_paths],
-                paired_tests_path,
+            build_paired_factor_hypothesis_tests(
+                source_frames,
                 factor=factor_spec.factor,
                 pair_by=list(factor_spec.pair_by),
                 metrics=list(factor_spec.metrics),
-            )
+            ).to_csv(paired_tests_path, index=False)
 
             paired_tests = pd.read_csv(paired_tests_path)
             significance_summary = _build_significance_summary(paired_tests)
