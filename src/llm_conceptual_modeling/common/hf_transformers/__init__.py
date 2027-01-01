@@ -22,7 +22,6 @@ from llm_conceptual_modeling.common.hf_transformers._children_mapping import (
     _recover_first_quoted_children_entry,
     _recover_inline_children_mapping,
     _recover_malformed_children_mapping,
-    _recover_single_key_children_values,
     _recover_truncated_children_mapping_blocks,
     _recover_unquoted_key_comma_separated,
     _remove_nonstring_bracket_patterns,
@@ -129,7 +128,6 @@ from llm_conceptual_modeling.common.hf_transformers._runtime import (
 from llm_conceptual_modeling.common.hf_transformers._runtime_support import (
     _resolve_context_limit,
     _torch,
-    derive_context_window,
     derive_context_window_from_input_length,
 )
 
@@ -143,7 +141,6 @@ __all__ = [
     "RuntimeProfile",
     # Public helpers
     "build_default_decoding_grid",
-    "derive_context_window",
     "derive_context_window_from_input_length",
     "supports_explicit_thinking_disable",
     "supports_decoding_config",
@@ -235,7 +232,6 @@ __all__ = [
     "_recover_unquoted_key_comma_separated",
     "_recover_fenced_python_children_mapping",
     "_recover_first_quoted_children_entry",
-    "_recover_single_key_children_values",
     "_recover_double_quoted_children_values",
     "_recover_truncated_children_mapping_blocks",
     "_recover_children_mapping_from_lines",

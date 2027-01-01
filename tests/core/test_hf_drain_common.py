@@ -327,17 +327,14 @@ def test_sort_key_and_phase_helpers_are_exact() -> None:
     assert common._optional_str(17) == "17"
 
 
-def test_order_drain_queue_sorts_by_the_work_item_priority_key() -> None:
+def test_work_item_sort_key_orders_by_launch_priority_then_pending_count() -> None:
     queue = [
         _work_item(results_root="later", launch_priority=1, pending_count=0),
         _work_item(results_root="active", launch_priority=0, pending_count=0),
         _work_item(results_root="pending", launch_priority=1, pending_count=3),
     ]
-    assert [item.results_root for item in common._order_drain_queue(queue)] == [
-        "active",
-        "pending",
-        "later",
-    ]
+    ordered = sorted(queue, key=common._work_item_sort_key)
+    assert [item.results_root for item in ordered] == ["active", "pending", "later"]
 
 
 def test_timestamp_now_uses_utc_and_the_canonical_wire_format() -> None:

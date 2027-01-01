@@ -38,21 +38,6 @@ def mark_worker_prefetching_model(
     )
 
 
-def mark_worker_loading_model(
-    path: Path,
-    *,
-    worker_pid: int,
-    requests_served_by_process: int,
-    timestamp: str,
-) -> dict[str, object]:
-    return mark_worker_prefetching_model(
-        path,
-        worker_pid=worker_pid,
-        requests_served_by_process=requests_served_by_process,
-        timestamp=timestamp,
-    )
-
-
 def mark_worker_ready_for_execution(
     path: Path,
     *,

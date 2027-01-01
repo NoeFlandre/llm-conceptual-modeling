@@ -10,7 +10,6 @@ from llm_conceptual_modeling.hf_execution.helpers import (
     resolve_worker_process_mode,
 )
 from llm_conceptual_modeling.hf_execution.runtime import (
-    run_local_hf_spec,
     run_local_hf_spec_subprocess,
 )
 from llm_conceptual_modeling.hf_execution.subprocess import (
@@ -28,7 +27,6 @@ __all__ = [
     "MonitoredCommandTimeout",
     "resolve_max_requests_per_worker_process",
     "resolve_worker_process_mode",
-    "run_local_hf_spec",
     "run_local_hf_spec_subprocess",
     "run_monitored_command",
     "runtime_factory_from_hf_runtime",

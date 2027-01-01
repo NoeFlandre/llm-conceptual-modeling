@@ -7,7 +7,6 @@ The shared primitives (``MistralChatClient``, ``ChatCompletionClient``,
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -37,7 +36,6 @@ __all__ = [
     "build_edge_suggestion_prompt",
     "build_label_expansion_prompt",
     "build_label_proposer",
-    "extract_label_list_from_chat_content",
 ]
 
 
@@ -286,12 +284,6 @@ def build_edge_suggestion_prompt(
     )
     sections.append(f"Available concepts: {', '.join(expanded_label_context)}")
     return " ".join(sections)
-
-
-def extract_label_list_from_chat_content(content: str) -> list[str]:
-    parsed_content = json.loads(content)
-    labels = parsed_content["labels"]
-    return [str(label) for label in labels]
 
 
 # ---------------------------------------------------------------------------

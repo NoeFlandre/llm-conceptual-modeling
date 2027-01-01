@@ -639,30 +639,20 @@ def _validate_top_level_config(config: HFRunConfig) -> None:
             )
 
 
-def _default_preview_template_name(config: AlgorithmPromptConfig) -> str:
-    if "body" in config.prompt_templates:
-        return "body"
-    return next(iter(config.prompt_templates))
-
-
 def _build_preview_bundle(
     *,
     algorithm_name: str,
     algorithm_config: AlgorithmPromptConfig,
 ) -> dict[str, str]:
     prompt_factors = dict(algorithm_config.fixed_runtime_fields)
-    active_high_factors: list[str] = []
-    for factor_name, factor in algorithm_config.factors.items():
+    for factor in algorithm_config.factors.values():
         if factor.runtime_field is None or factor.low_runtime_value is None:
             continue
         prompt_factors[factor.runtime_field] = factor.low_runtime_value
-        if factor.high_runtime_value == factor.low_runtime_value:
-            active_high_factors.append(factor_name)
 
     return build_prompt_bundle(
         algorithm_name=algorithm_name,
         algorithm_config=algorithm_config,
-        active_high_factors=active_high_factors,
         prompt_factors=prompt_factors,
     )
 
@@ -674,13 +664,10 @@ def _write_condition_prompt_previews(
     output_dir: Path,
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
-    for condition_bits, active_high_factors, prompt_factors in _iter_factor_conditions(
-        algorithm_config
-    ):
-        preview_bundle = _build_preview_bundle_for_condition(
+    for condition_bits, prompt_factors in _iter_factor_conditions(algorithm_config):
+        preview_bundle = build_prompt_bundle(
             algorithm_name=algorithm_name,
             algorithm_config=algorithm_config,
-            active_high_factors=active_high_factors,
             prompt_factors=prompt_factors,
         )
         condition_dir = output_dir / condition_bits
@@ -719,11 +706,11 @@ def _write_condition_matrix(*, config: HFRunConfig, output_dir: Path) -> None:
 
 def _iter_factor_conditions(
     algorithm_config: AlgorithmPromptConfig,
-) -> list[tuple[str, list[str], dict[str, bool | int]]]:
+) -> list[tuple[str, dict[str, bool | int]]]:
     factor_names = list(algorithm_config.factors.keys())
     if not factor_names:
-        return [("base", [], {})]
-    conditions: list[tuple[str, list[str], dict[str, bool | int]]] = []
+        return [("base", {})]
+    conditions: list[tuple[str, dict[str, bool | int]]] = []
     for levels in product((False, True), repeat=len(factor_names)):
         active_high_factors = [
             factor_name
@@ -732,20 +719,5 @@ def _iter_factor_conditions(
         ]
         condition_bits = "".join("1" if is_high else "0" for is_high in levels)
         prompt_factors = algorithm_config.resolve_runtime_fields(active_high_factors)
-        conditions.append((condition_bits, active_high_factors, prompt_factors))
+        conditions.append((condition_bits, prompt_factors))
     return conditions
-
-
-def _build_preview_bundle_for_condition(
-    *,
-    algorithm_name: str,
-    algorithm_config: AlgorithmPromptConfig,
-    active_high_factors: list[str],
-    prompt_factors: dict[str, bool | int],
-) -> dict[str, str]:
-    return build_prompt_bundle(
-        algorithm_name=algorithm_name,
-        algorithm_config=algorithm_config,
-        active_high_factors=active_high_factors,
-        prompt_factors=prompt_factors,
-    )

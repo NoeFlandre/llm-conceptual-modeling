@@ -816,31 +816,6 @@ def _recover_first_quoted_children_entry_with_pattern(
     return {key: values}
 
 
-def _recover_single_key_children_values(text: str) -> dict[str, list[str]] | None:
-    match = re.search(r"""['"]([^'"]+)['"]\s*:\s*\[""", text)
-    if match is None:
-        return None
-    key = match.group(1).strip()
-    values_text = text[match.end() :]
-    return _build_single_key_children_values(key, values_text)
-
-
-def _build_single_key_children_values(
-    key: str,
-    values_text: str,
-) -> dict[str, list[str]] | None:
-    if not key:
-        return None
-    values = _extract_nonempty_quoted_values(values_text)
-    if not values:
-        return None
-    return {key: values}
-
-
-def _extract_nonempty_quoted_values(text: str) -> list[str]:
-    return [item.strip() for item in re.findall(r"""['"]([^'"]+)['"]""", text) if item.strip()]
-
-
 def _recover_double_quoted_children_values(text: str) -> dict[str, list[str]] | None:
     match = re.search(r'"([^"]+)"\s*:\s*\[', text)
     if match is None:

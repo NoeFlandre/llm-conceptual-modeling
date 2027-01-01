@@ -14,7 +14,6 @@ import pandas as pd
 from llm_conceptual_modeling.analysis._baseline_metrics import (
     _build_algo3_metric_rows,
     _build_algo12_metric_rows,
-    _group_comparison_rows,
 )
 from llm_conceptual_modeling.analysis._baseline_sampling import (
     _compute_baseline_counts,
@@ -42,22 +41,6 @@ def _raw_from_evaluated(eval_file: Path, model_dir: Path) -> Path | None:
         if eval_name in raw_file.name:
             return raw_file
     return None
-
-
-def _build_algo12_comparison_frame(
-    *,
-    algo: str,
-    results_subdir: Path,
-    random_repetitions: int = 5,
-) -> pd.DataFrame:
-    comparison_rows = _build_algo12_comparison_rows(
-        algo=algo,
-        results_subdir=results_subdir,
-        random_repetitions=random_repetitions,
-    )
-    if not comparison_rows:
-        return pd.DataFrame()
-    return _group_comparison_rows(comparison_rows)
 
 
 def _build_algo12_comparison_rows(
@@ -143,20 +126,6 @@ def _build_algo12_comparison_rows(
                         )
 
     return comparison_rows
-
-
-def _build_algo3_comparison_frame(
-    results_subdir: Path,
-    *,
-    random_repetitions: int = 5,
-) -> pd.DataFrame:
-    comparison_rows = _build_algo3_comparison_rows(
-        results_subdir,
-        random_repetitions=random_repetitions,
-    )
-    if not comparison_rows:
-        return pd.DataFrame()
-    return _group_comparison_rows(comparison_rows)
 
 
 def _build_algo3_comparison_rows(

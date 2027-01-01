@@ -29,22 +29,6 @@ def _resolve_context_limit(tokenizer: Any) -> int | None:
     return None
 
 
-def derive_context_window(
-    *,
-    tokenizer: Any,
-    prompt: str,
-    max_new_tokens: int,
-    safety_margin_tokens: int = 64,
-) -> int:
-    prompt_token_count = len(tokenizer.encode(prompt, add_special_tokens=False))
-    return derive_context_window_from_input_length(
-        tokenizer=tokenizer,
-        input_token_count=prompt_token_count,
-        max_new_tokens=max_new_tokens,
-        safety_margin_tokens=safety_margin_tokens,
-    )
-
-
 def derive_context_window_from_input_length(
     *,
     tokenizer: Any,

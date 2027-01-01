@@ -335,25 +335,6 @@ def _build_notation_section(
     return "The knowledge map is encoded using tags that store directed edges."
 
 
-def _build_example_section() -> str:
-    return (
-        "Here is an example of a desired output for your task. "
-        "We have the list of concepts ['capacity to hire', 'bad employees', "
-        "'good reputation']. In this example, you could recommend these 9 new concepts: "
-        "'employment potential', 'hiring capability', 'staffing ability', "
-        "'underperformers', 'inefficient staff', 'problematic workers', "
-        "'positive image', 'favorable standing', 'high regard'."
-    )
-
-
-def _build_counterexample_section() -> str:
-    return (
-        "Here is an example of a bad output that we do not want to see. "
-        "A bad output would propose unrelated concepts such as 'moon', 'dog', "
-        "or 'thermodynamics'."
-    )
-
-
 def _format_knowledge_map(
     edges: list[Edge],
     *,

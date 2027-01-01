@@ -11,7 +11,6 @@ from llm_conceptual_modeling.algo2.mistral import (
     build_edge_suggestion_prompt,
     build_label_expansion_prompt,
     build_label_proposer,
-    extract_label_list_from_chat_content,
 )
 
 
@@ -163,14 +162,6 @@ def test_build_prompt_prefix_reuses_shared_sections_for_both_prompt_builders() -
     assert "<TARGET ID= 'bad employees'/>" in actual[3]
     assert "<ARRAY><NODES><NODE ID= 'capacity to hire'><TARGETS>" in actual[4]
     assert "isConnected=" not in actual[4]
-
-
-def test_extract_label_list_from_chat_content_supports_json_schema_payload() -> None:
-    content = json.dumps({"labels": ["bridge_a", "bridge_b"]})
-
-    actual = extract_label_list_from_chat_content(content)
-
-    assert actual == ["bridge_a", "bridge_b"]
 
 
 def test_mistral_chat_client_calls_sdk_complete_with_expected_payload() -> None:

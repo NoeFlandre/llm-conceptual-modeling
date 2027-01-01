@@ -2683,7 +2683,6 @@ def test_checked_in_config_algo1_prompt_matches_paper_matrix_variant() -> None:
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo1",
         algorithm_config=algo1,
-        active_high_factors=["explanation", "example", "counterexample"],
         prompt_factors={
             "use_adjacency_notation": True,
             "use_array_representation": True,
@@ -2708,7 +2707,6 @@ def test_checked_in_config_algo2_prompt_matches_paper_markup_variant() -> None:
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo2",
         algorithm_config=algo2,
-        active_high_factors=["explanation", "example", "counterexample"],
         prompt_factors={
             "use_adjacency_notation": True,
             "use_array_representation": False,
@@ -2733,7 +2731,6 @@ def test_checked_in_config_algo2_edge_suggestion_prompt_carries_same_prompt_fact
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo2",
         algorithm_config=algo2,
-        active_high_factors=["explanation", "example", "counterexample"],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -2759,7 +2756,6 @@ def test_checked_in_config_algo3_prompt_matches_paper_and_excludes_depth_text() 
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo3",
         algorithm_config=algo3,
-        active_high_factors=["example", "counterexample", "number_of_words"],
         prompt_factors={
             "include_example": True,
             "include_counterexample": True,
@@ -2934,7 +2930,6 @@ def test_run_algo3_configured_prompt_accepts_literal_dictionary_braces() -> None
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo3",
         algorithm_config=algo3,
-        active_high_factors=["example", "counterexample", "number_of_words"],
         prompt_factors={
             "include_example": True,
             "include_counterexample": True,
@@ -2989,7 +2984,6 @@ def test_run_algo2_configured_prompt_uses_evolving_label_context_across_iteratio
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo2",
         algorithm_config=algo2,
-        active_high_factors=[],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -3050,7 +3044,6 @@ def test_checked_in_config_algo2_prompt_bundle_exposes_cove_verification_templat
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo2",
         algorithm_config=algo2,
-        active_high_factors=[],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -3070,7 +3063,6 @@ def test_run_algo2_configured_prompt_applies_cove_verification_to_final_edges() 
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo2",
         algorithm_config=algo2,
-        active_high_factors=["explanation", "example", "counterexample", "array_repr"],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -3191,7 +3183,6 @@ def test_run_algo1_writes_and_reuses_edge_generation_stage(tmp_path: Path) -> No
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo1",
         algorithm_config=algo1,
-        active_high_factors=[],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3261,7 +3252,6 @@ def test_run_algo1_writes_active_stage_tracking(tmp_path: Path) -> None:
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo1",
         algorithm_config=algo1,
-        active_high_factors=[],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3437,7 +3427,6 @@ def test_run_algo1_records_generation_metrics_in_raw_trace(tmp_path: Path) -> No
     prompt_bundle = _build_prompt_bundle(
         algorithm_name="algo1",
         algorithm_config=algo1,
-        active_high_factors=[],
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
