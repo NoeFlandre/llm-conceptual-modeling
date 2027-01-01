@@ -1,4 +1,4 @@
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
@@ -34,22 +34,19 @@ def _build_undirected_adjacency(edges: Iterable[Edge]) -> dict[str, set[str]]:
     return adjacency
 
 
-def _has_path(adjacency: dict[str, set[str]], start: str, end: str) -> bool:
-    if start == end:
-        return True
-
-    visited = {start}
-    queue: deque[str] = deque([start])
-    while queue:
-        current = queue.popleft()
-        for neighbor in adjacency.get(current, set()):
-            if neighbor == end:
-                return True
-            if neighbor in visited:
-                continue
-            visited.add(neighbor)
-            queue.append(neighbor)
-    return False
+def _connected_component_ids(adjacency: dict[str, set[str]]) -> dict[str, int]:
+    component_ids: dict[str, int] = {}
+    for component_id, root in enumerate(adjacency):
+        if root in component_ids:
+            continue
+        component_ids[root] = component_id
+        pending = [root]
+        while pending:
+            for neighbor in adjacency[pending.pop()]:
+                if neighbor not in component_ids:
+                    component_ids[neighbor] = component_id
+                    pending.append(neighbor)
+    return component_ids
 
 
 def find_valid_connections(
@@ -57,27 +54,16 @@ def find_valid_connections(
     subgraph1: list[Edge],
     subgraph2: list[Edge],
 ) -> set[tuple[str, str]]:
+    """Return the cross-subgraph node pairs joined by some path in the undirected graph."""
     nodes1 = _nodes_from_edges(subgraph1)
     nodes2 = _nodes_from_edges(subgraph2)
-    adjacency = _build_undirected_adjacency(_edges_from_graph(graph))
-    connections: set[tuple[str, str]] = set()
-
-    for start_node in nodes1:
-        for end_node in nodes2:
-            if start_node == end_node:
-                continue
-            if start_node not in adjacency or end_node not in adjacency:
-                continue
-            if _has_path(adjacency, start_node, end_node):
-                connections.add(_sorted_edge(start_node, end_node))
-
-    for start_node in nodes2:
-        for end_node in nodes1:
-            if start_node == end_node:
-                continue
-            if start_node not in adjacency or end_node not in adjacency:
-                continue
-            if _has_path(adjacency, start_node, end_node):
-                connections.add(_sorted_edge(start_node, end_node))
-
-    return connections
+    component_ids = _connected_component_ids(
+        _build_undirected_adjacency(_edges_from_graph(graph))
+    )
+    return {
+        _sorted_edge(left, right)
+        for left in nodes1
+        if left in component_ids
+        for right in nodes2
+        if left != right and component_ids.get(right) == component_ids[left]
+    }
