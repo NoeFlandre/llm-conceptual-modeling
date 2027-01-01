@@ -219,6 +219,7 @@ class TestAnthropicChatClient:
 
         assert captured["temperature"] == 0.7
 
+    @pytest.mark.usefixtures("no_retry_sleep")
     def test_complete_json_retry_on_transient_error(self) -> None:
         """Retries on transient httpx errors, succeeds after failures."""
 

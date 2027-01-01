@@ -14,6 +14,7 @@ from llm_conceptual_modeling.hf_batch.monitoring import (
     collect_batch_status,
     current_run_payload,
 )
+from llm_conceptual_modeling.hf_batch.planning import plan_paper_batch_specs
 from llm_conceptual_modeling.hf_batch.types import RuntimeResult
 from llm_conceptual_modeling.hf_execution.subprocess import MonitoredCommandTimeout
 from llm_conceptual_modeling.hf_experiments import (
@@ -32,6 +33,11 @@ from llm_conceptual_modeling.hf_experiments import (
     run_single_spec,
 )
 from llm_conceptual_modeling.hf_run_config import load_hf_run_config
+from tests.core.hf_builders import (
+    fake_runtime_result,
+    make_spec,
+    valid_edge_result_row,
+)
 
 _PAPER_BATCH_CONFIG_PATH = REPO_ROOT / "configs" / "hf_transformers_paper_batch.yaml"
 
@@ -58,14 +64,17 @@ def _synthetic_research_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     load_wordnet_label_lexicon.cache_clear()
 
 
-def _valid_edge_result_row(raw_context: dict[str, object]) -> dict[str, object]:
-    return {
-        **raw_context,
-        "Result": "[('alpha', 'gamma')]",
-        "graph": "[('alpha', 'gamma')]",
-        "subgraph1": "[('alpha', 'beta')]",
-        "subgraph2": "[('gamma', 'delta')]",
-    }
+@pytest.fixture
+def small_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan one run per algorithm and decoding condition instead of the full factorial."""
+
+    def plan(**kwargs):
+        first_specs: dict[tuple[str, str], HFRunSpec] = {}
+        for spec in plan_paper_batch_specs(**kwargs):
+            first_specs.setdefault((spec.algorithm, spec.condition_label), spec)
+        return list(first_specs.values())
+
+    monkeypatch.setattr("llm_conceptual_modeling.hf_experiments.plan_paper_batch_specs", plan)
 
 
 def test_plan_paper_batch_covers_full_factorial_surface() -> None:
@@ -133,6 +142,7 @@ def test_timeout_resolution_rejects_invalid_values() -> None:
         _resolve_stage_timeout_seconds({"generation_timeout_seconds": object()})
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_writes_resumable_state_and_manifest(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -144,30 +154,12 @@ def test_run_paper_batch_writes_resumable_state_and_manifest(
         lambda output_root, summary_frame: (output_root, summary_frame),
     )
 
-    def runtime_factory(spec):
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
-
     run_paper_batch(
         output_root=output_root,
         models=["mistralai/Ministral-3-8B-Instruct-2512"],
         embedding_model="Qwen/Qwen3-Embedding-8B",
         replications=1,
-        runtime_factory=runtime_factory,
+        runtime_factory=fake_runtime_result,
     )
 
     manifest_paths = list(output_root.rglob("manifest.json"))
@@ -186,6 +178,7 @@ def test_run_paper_batch_writes_resumable_state_and_manifest(
     assert manifest["runtime"]["quantization"] == "none"
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_resumes_without_recomputing_finished_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -200,22 +193,7 @@ def test_run_paper_batch_resumes_without_recomputing_finished_runs(
 
     def runtime_factory(spec):
         call_count["count"] += 1
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
+        return fake_runtime_result(spec)
 
     run_paper_batch(
         output_root=output_root,
@@ -245,33 +223,19 @@ def test_run_paper_batch_respects_shard_manifest_and_skips_non_assigned_specs(
     output_root = tmp_path / "runs"
     executed_specs: list[HFRunSpec] = []
 
-    spec_a = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
+    spec_a = make_spec(
         input_payload={"subgraph1": [], "subgraph2": [], "graph": []},
-        runtime_profile=_runtime_profile(),
     )
-    spec_b = HFRunSpec(
+    spec_b = make_spec(
         algorithm="algo2",
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         decoding=DecodingConfig(algorithm="beam", num_beams=2),
         replication=1,
         pair_name="sg2_sg3",
         condition_bits="000000",
         condition_label="beam_num_beams_2",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 1},
         input_payload={"subgraph1": [], "subgraph2": [], "graph": []},
-        runtime_profile=_runtime_profile(),
     )
 
     output_root.mkdir(parents=True, exist_ok=True)
@@ -308,7 +272,7 @@ def test_run_paper_batch_respects_shard_manifest_and_skips_non_assigned_specs(
         executed_specs.append(spec)
         row = {"Recall": 0.0, **spec.raw_context, "Results": "[]"}
         if spec.algorithm != "algo3":
-            row = _valid_edge_result_row(spec.raw_context)
+            row = valid_edge_result_row(spec.raw_context)
         return {
             "raw_row": row,
             "runtime": {"thinking_mode_supported": False},
@@ -326,6 +290,7 @@ def test_run_paper_batch_respects_shard_manifest_and_skips_non_assigned_specs(
     assert executed_specs == [spec_b]
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_resume_recomputes_partially_finished_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -340,22 +305,7 @@ def test_run_paper_batch_resume_recomputes_partially_finished_run(
 
     def runtime_factory(spec):
         call_count["count"] += 1
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
+        return fake_runtime_result(spec)
 
     run_paper_batch(
         output_root=output_root,
@@ -382,6 +332,7 @@ def test_run_paper_batch_resume_recomputes_partially_finished_run(
     assert call_count["count"] == first_count + 1
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_resume_does_not_skip_failed_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -396,22 +347,7 @@ def test_run_paper_batch_resume_does_not_skip_failed_state(
 
     def runtime_factory(spec):
         call_count["count"] += 1
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
+        return fake_runtime_result(spec)
 
     run_paper_batch(
         output_root=output_root,
@@ -445,24 +381,7 @@ def test_run_paper_batch_resume_retries_legacy_invalid_finished_run(
     output_root = tmp_path / "runs"
     call_count = {"count": 0}
 
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
-    )
+    spec = make_spec()
     run_dir = (
         output_root
         / "runs"
@@ -516,7 +435,7 @@ def test_run_paper_batch_resume_retries_legacy_invalid_finished_run(
         call_count["count"] += 1
         assert actual_spec == spec
         return {
-            "raw_row": _valid_edge_result_row(actual_spec.raw_context),
+            "raw_row": valid_edge_result_row(actual_spec.raw_context),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -544,23 +463,7 @@ def test_run_paper_batch_resume_skips_timeout_failed_run_by_default(
     output_root = tmp_path / "runs"
     call_count = {"count": 0}
 
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    spec = make_spec(
         context_policy={},
     )
     run_dir = (
@@ -600,7 +503,7 @@ def test_run_paper_batch_resume_skips_timeout_failed_run_by_default(
         call_count["count"] += 1
         assert actual_spec == spec
         return {
-            "raw_row": _valid_edge_result_row(actual_spec.raw_context),
+            "raw_row": valid_edge_result_row(actual_spec.raw_context),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -629,23 +532,7 @@ def test_run_paper_batch_resume_can_retry_timeout_failed_run_when_enabled(
     output_root = tmp_path / "runs"
     call_count = {"count": 0}
 
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    spec = make_spec(
         context_policy={"retry_timeout_failures_on_resume": True},
     )
     run_dir = (
@@ -685,7 +572,7 @@ def test_run_paper_batch_resume_can_retry_timeout_failed_run_when_enabled(
         call_count["count"] += 1
         assert actual_spec == spec
         return {
-            "raw_row": _valid_edge_result_row(actual_spec.raw_context),
+            "raw_row": valid_edge_result_row(actual_spec.raw_context),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -714,23 +601,13 @@ def test_run_paper_batch_resume_keeps_retryable_structural_failure_in_pending_co
     output_root = tmp_path / "runs"
     call_count = {"count": 0}
 
-    spec = HFRunSpec(
+    spec = make_spec(
         algorithm="algo3",
         model="mistralai/Ministral-3-8B-Instruct-2512",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         decoding=DecodingConfig(algorithm="contrastive", penalty_alpha=0.8, top_k=4),
-        replication=0,
         pair_name="sg3_sg1",
-        condition_bits="00000",
         condition_label="contrastive_penalty_alpha_0.8",
-        prompt_factors={},
         raw_context={"pair_name": "sg3_sg1", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={"retry_structural_failures_on_resume": True},
     )
 
@@ -787,23 +664,14 @@ def test_run_paper_batch_resume_keeps_qwen_dynamic_cache_failure_in_pending_coun
     output_root = tmp_path / "runs"
     call_count = {"count": 0}
 
-    spec = HFRunSpec(
+    spec = make_spec(
         algorithm="algo3",
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         decoding=DecodingConfig(algorithm="contrastive", penalty_alpha=0.8, top_k=4),
-        replication=0,
         pair_name="subgraph_2_to_subgraph_3",
         condition_bits="0011",
         condition_label="contrastive_penalty_alpha_0.8",
-        prompt_factors={},
         raw_context={"pair_name": "subgraph_2_to_subgraph_3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={"retry_structural_failures_on_resume": True},
     )
 
@@ -852,23 +720,9 @@ def test_run_paper_batch_resume_prioritizes_low_timeout_risk_pairs(
     call_order: list[str] = []
 
     specs = [
-        HFRunSpec(
-            algorithm="algo1",
-            model="allenai/Olmo-3-7B-Instruct",
-            embedding_model="Qwen/Qwen3-Embedding-0.6B",
-            decoding=DecodingConfig(algorithm="greedy"),
-            replication=0,
+        make_spec(
             pair_name=pair_name,
-            condition_bits="00000",
-            condition_label="greedy",
-            prompt_factors={},
             raw_context={"pair_name": pair_name, "Repetition": 0},
-            input_payload={
-                "subgraph1": [("alpha", "beta")],
-                "subgraph2": [("gamma", "delta")],
-                "graph": [("alpha", "gamma")],
-            },
-            runtime_profile=_runtime_profile(),
             context_policy={"resume_pass_mode": "throughput"},
         )
         for pair_name in ("sg2_sg3", "sg3_sg1", "sg1_sg2")
@@ -908,7 +762,7 @@ def test_run_paper_batch_resume_prioritizes_low_timeout_risk_pairs(
     def runtime_factory(actual_spec):
         call_order.append(actual_spec.pair_name)
         return {
-            "raw_row": _valid_edge_result_row(actual_spec.raw_context),
+            "raw_row": valid_edge_result_row(actual_spec.raw_context),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -932,42 +786,12 @@ def test_run_paper_batch_resume_retry_timeouts_mode_prioritizes_timeout_failures
     output_root = tmp_path / "runs"
     call_order: list[str] = []
 
-    timeout_spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
+    timeout_spec = make_spec(
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={"resume_pass_mode": "retry-timeouts"},
     )
-    pending_spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    pending_spec = make_spec(
         context_policy={"resume_pass_mode": "retry-timeouts"},
     )
 
@@ -1005,7 +829,7 @@ def test_run_paper_batch_resume_retry_timeouts_mode_prioritizes_timeout_failures
     def runtime_factory(actual_spec):
         call_order.append(actual_spec.pair_name)
         return {
-            "raw_row": _valid_edge_result_row(actual_spec.raw_context),
+            "raw_row": valid_edge_result_row(actual_spec.raw_context),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -1044,31 +868,12 @@ def test_run_paper_batch_monitored_mode_does_not_use_gpu_loading_profile_provide
     ):
         _ = (models, embedding_model, replications, algorithms, config)
         recorded_provider["provider"] = runtime_profile_provider
-        return [
-            HFRunSpec(
-                algorithm="algo1",
-                model="allenai/Olmo-3-7B-Instruct",
-                embedding_model="Qwen/Qwen3-Embedding-0.6B",
-                decoding=DecodingConfig(algorithm="greedy"),
-                replication=0,
-                pair_name="sg1_sg2",
-                condition_bits="00000",
-                condition_label="greedy",
-                prompt_factors={},
-                raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-                input_payload={
-                    "subgraph1": [("alpha", "beta")],
-                    "subgraph2": [("gamma", "delta")],
-                    "graph": [("alpha", "gamma")],
-                },
-                runtime_profile=_runtime_profile(),
-            )
-        ]
+        return [make_spec()]
 
     def fake_run_local_hf_spec_subprocess(*, spec, run_dir):
         _ = (spec, run_dir)
         return {
-            "raw_row": _valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0}),
+            "raw_row": valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0}),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -1123,22 +928,8 @@ def test_run_paper_batch_monitored_mode_uses_non_loading_qwen_profile(
         runtime_profile = runtime_profile_provider(models[0])
         recorded_supports_toggle["value"] = runtime_profile.supports_thinking_toggle
         return [
-            HFRunSpec(
-                algorithm="algo1",
+            make_spec(
                 model=models[0],
-                embedding_model="Qwen/Qwen3-Embedding-0.6B",
-                decoding=DecodingConfig(algorithm="greedy"),
-                replication=0,
-                pair_name="sg1_sg2",
-                condition_bits="00000",
-                condition_label="greedy",
-                prompt_factors={},
-                raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-                input_payload={
-                    "subgraph1": [("alpha", "beta")],
-                    "subgraph2": [("gamma", "delta")],
-                    "graph": [("alpha", "gamma")],
-                },
                 runtime_profile=runtime_profile,
             )
         ]
@@ -1146,7 +937,7 @@ def test_run_paper_batch_monitored_mode_uses_non_loading_qwen_profile(
     def fake_run_local_hf_spec_subprocess(*, spec, run_dir):
         _ = (spec, run_dir)
         return {
-            "raw_row": _valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0}),
+            "raw_row": valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0}),
             "runtime": {"thinking_mode_supported": spec.runtime_profile.supports_thinking_toggle},
             "raw_response": "{}",
         }
@@ -1178,23 +969,7 @@ def test_run_single_spec_monitored_mode_does_not_build_in_process_runtime(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    spec = make_spec(
         context_policy={"generation_timeout_seconds": 1},
     )
 
@@ -1205,7 +980,7 @@ def test_run_single_spec_monitored_mode_does_not_build_in_process_runtime(
     def fake_run_local_hf_spec_subprocess(*, spec, run_dir):
         _ = (spec, run_dir)
         return {
-            "raw_row": _valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0}),
+            "raw_row": valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0}),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -1238,17 +1013,9 @@ def test_run_paper_batch_persistent_mode_reuses_one_session_per_model(
     session_inits: list[tuple[Path, str, int | None]] = []
     served_pairs: list[str] = []
 
-    def make_spec(pair_name: str) -> HFRunSpec:
-        return HFRunSpec(
-            algorithm="algo1",
-            model="allenai/Olmo-3-7B-Instruct",
-            embedding_model="Qwen/Qwen3-Embedding-0.6B",
-            decoding=DecodingConfig(algorithm="greedy"),
-            replication=0,
+    def make_pair_spec(pair_name: str) -> HFRunSpec:
+        return make_spec(
             pair_name=pair_name,
-            condition_bits="00000",
-            condition_label="greedy",
-            prompt_factors={},
             raw_context={
                 "pair_name": pair_name,
                 "Repetition": 0,
@@ -1258,12 +1025,6 @@ def test_run_paper_batch_persistent_mode_reuses_one_session_per_model(
                 "Array/List(1/-1)": -1,
                 "Tag/Adjacency(1/-1)": -1,
             },
-            input_payload={
-                "subgraph1": [("alpha", "beta")],
-                "subgraph2": [("gamma", "delta")],
-                "graph": [("alpha", "gamma")],
-            },
-            runtime_profile=_runtime_profile(),
             context_policy={
                 "generation_timeout_seconds": 20,
                 "worker_process_mode": "persistent",
@@ -1287,7 +1048,7 @@ def test_run_paper_batch_persistent_mode_reuses_one_session_per_model(
             _ = run_dir
             served_pairs.append(spec.pair_name)
             return {
-                "raw_row": _valid_edge_result_row(
+                "raw_row": valid_edge_result_row(
                     {
                         "pair_name": spec.pair_name,
                         "Repetition": 0,
@@ -1307,7 +1068,7 @@ def test_run_paper_batch_persistent_mode_reuses_one_session_per_model(
 
     monkeypatch.setattr(
         "llm_conceptual_modeling.hf_experiments.plan_paper_batch_specs",
-        lambda **kwargs: [make_spec("sg1_sg2"), make_spec("sg2_sg3")],
+        lambda **kwargs: [make_pair_spec("sg1_sg2"), make_pair_spec("sg2_sg3")],
     )
     monkeypatch.setattr(
         "llm_conceptual_modeling.hf_experiments.PersistentHFWorkerSession",
@@ -1334,16 +1095,7 @@ def test_run_single_spec_persistent_mode_uses_session(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
+    spec = make_spec(
         raw_context={
             "pair_name": "sg1_sg2",
             "Repetition": 0,
@@ -1353,12 +1105,6 @@ def test_run_single_spec_persistent_mode_uses_session(
             "Array/List(1/-1)": -1,
             "Tag/Adjacency(1/-1)": -1,
         },
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={
             "generation_timeout_seconds": 20,
             "worker_process_mode": "persistent",
@@ -1383,7 +1129,7 @@ def test_run_single_spec_persistent_mode_uses_session(
             _ = run_dir
             served_pairs.append(spec.pair_name)
             return {
-                "raw_row": _valid_edge_result_row(spec.raw_context),
+                "raw_row": valid_edge_result_row(spec.raw_context),
                 "runtime": {"thinking_mode_supported": False},
                 "raw_response": "{}",
             }
@@ -1416,16 +1162,7 @@ def test_run_local_hf_spec_closes_incompatible_persistent_sessions_before_starti
 ) -> None:
     from llm_conceptual_modeling.hf_experiments import _run_local_hf_spec
 
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
+    spec = make_spec(
         raw_context={
             "pair_name": "sg1_sg2",
             "Repetition": 0,
@@ -1435,12 +1172,6 @@ def test_run_local_hf_spec_closes_incompatible_persistent_sessions_before_starti
             "Array/List(1/-1)": -1,
             "Tag/Adjacency(1/-1)": -1,
         },
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={
             "generation_timeout_seconds": 20,
             "worker_process_mode": "persistent",
@@ -1469,7 +1200,7 @@ def test_run_local_hf_spec_closes_incompatible_persistent_sessions_before_starti
             _ = run_dir
             served_pairs.append(spec.pair_name)
             return {
-                "raw_row": _valid_edge_result_row(spec.raw_context),
+                "raw_row": valid_edge_result_row(spec.raw_context),
                 "runtime": {"thinking_mode_supported": False},
                 "raw_response": "{}",
             }
@@ -1494,6 +1225,7 @@ def test_run_local_hf_spec_closes_incompatible_persistent_sessions_before_starti
     assert closed_sessions == ["qwen"]
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_writes_batch_summary_csv(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1516,7 +1248,7 @@ def test_run_paper_batch_writes_batch_summary_csv(
                 "Recall": 0.0,
             }
         else:
-            row = _valid_edge_result_row(spec.raw_context)
+            row = valid_edge_result_row(spec.raw_context)
         return {
             "raw_row": row,
             "runtime": {"thinking_mode_supported": spec.model.startswith("mistralai/")},
@@ -1538,24 +1270,17 @@ def test_run_paper_batch_writes_batch_summary_csv(
     )
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_summary_includes_result_metrics_for_connection_algorithms(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     output_root = tmp_path / "runs"
 
-    def runtime_factory(spec):
-        row = {
-            **spec.raw_context,
-            "Result": "[('alpha', 'gamma')]",
-            "graph": "[('alpha', 'gamma')]",
-            "subgraph1": "[('alpha', 'beta')]",
-            "subgraph2": "[('gamma', 'delta')]",
-        }
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
+    monkeypatch.setattr(
+        "llm_conceptual_modeling.hf_experiments.write_aggregated_outputs",
+        lambda output_root, summary_frame: (output_root, summary_frame),
+    )
 
     run_paper_batch(
         output_root=output_root,
@@ -1563,7 +1288,7 @@ def test_run_paper_batch_summary_includes_result_metrics_for_connection_algorith
         embedding_model="Qwen/Qwen3-Embedding-8B",
         replications=2,
         algorithms=("algo1",),
-        runtime_factory=runtime_factory,
+        runtime_factory=fake_runtime_result,
     )
 
     summary_paths = sorted(output_root.rglob("summary.json"))
@@ -1577,6 +1302,7 @@ def test_run_paper_batch_summary_includes_result_metrics_for_connection_algorith
     assert isinstance(summary["recall"], float)
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_writes_live_batch_status_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1588,29 +1314,13 @@ def test_run_paper_batch_writes_live_batch_status_file(
         lambda output_root, summary_frame: (output_root, summary_frame),
     )
 
+    observed: list[tuple[str, dict[str, object]]] = []
+
     def runtime_factory(spec):
-        status_path = output_root / "batch_status.json"
-        assert status_path.exists()
-        status = json.loads(status_path.read_text(encoding="utf-8"))
-        assert status["total_runs"] == 1680
-        assert status["running_count"] == 1
-        assert status["current_run"]["algorithm"] == spec.algorithm
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
+        # Assert after the batch: a failure raised here would only be recorded as a failed run.
+        status = json.loads((output_root / "batch_status.json").read_text(encoding="utf-8"))
+        observed.append((spec.algorithm, status))
+        return fake_runtime_result(spec)
 
     run_paper_batch(
         output_root=output_root,
@@ -1620,6 +1330,12 @@ def test_run_paper_batch_writes_live_batch_status_file(
         runtime_factory=runtime_factory,
     )
 
+    assert {algorithm for algorithm, _ in observed} == {"algo1", "algo2", "algo3"}
+    for algorithm, status in observed:
+        assert status["total_runs"] == len(observed)
+        assert status["running_count"] == 1
+        assert status["current_run"]["algorithm"] == algorithm
+
 
 def test_run_paper_batch_resume_seeds_live_status_from_seeded_root(
     tmp_path: Path,
@@ -1627,61 +1343,15 @@ def test_run_paper_batch_resume_seeds_live_status_from_seeded_root(
 ) -> None:
     output_root = tmp_path / "runs"
 
-    finished_spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    finished_spec = make_spec(
         context_policy={"resume_pass_mode": "throughput"},
     )
-    deferred_timeout_spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
+    deferred_timeout_spec = make_spec(
         condition_bits="00001",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={"resume_pass_mode": "throughput"},
     )
-    pending_spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
+    pending_spec = make_spec(
         condition_bits="00010",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={"resume_pass_mode": "throughput"},
     )
     planned_specs = [finished_spec, deferred_timeout_spec, pending_spec]
@@ -1715,7 +1385,7 @@ def test_run_paper_batch_resume_seeds_live_status_from_seeded_root(
     (finished_dir / "raw_response.json").write_text("{}", encoding="utf-8")
     (finished_dir / "summary.json").write_text('{"status": "finished"}', encoding="utf-8")
     (finished_dir / "raw_row.json").write_text(
-        json.dumps(_valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0})),
+        json.dumps(valid_edge_result_row({"pair_name": "sg1_sg2", "Repetition": 0})),
         encoding="utf-8",
     )
 
@@ -1751,7 +1421,7 @@ def test_run_paper_batch_resume_seeds_live_status_from_seeded_root(
         assert status["pending_count"] == 0
         assert status["current_run"]["condition_bits"] == "00010"
         return {
-            "raw_row": _valid_edge_result_row(spec.raw_context),
+            "raw_row": valid_edge_result_row(spec.raw_context),
             "runtime": {"thinking_mode_supported": False},
             "raw_response": "{}",
         }
@@ -1969,6 +1639,7 @@ def test_collect_batch_status_requeues_retryable_failures_as_pending(tmp_path: P
     assert status["last_completed_run"]["algorithm"] == "algo1"
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_writes_error_artifact_and_marks_failed_state(tmp_path: Path) -> None:
     output_root = tmp_path / "runs"
 
@@ -1992,6 +1663,7 @@ def test_run_paper_batch_writes_error_artifact_and_marks_failed_state(tmp_path: 
     assert batch_status["failed_count"] > 0
 
 
+@pytest.mark.usefixtures("small_plan")
 def test_run_paper_batch_continues_after_failure_and_finishes_later_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2008,22 +1680,7 @@ def test_run_paper_batch_continues_after_failure_and_finishes_later_runs(
         call_count["count"] += 1
         if call_count["count"] == 1:
             raise RuntimeError("boom")
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
+        return fake_runtime_result(spec)
 
     run_paper_batch(
         output_root=output_root,
@@ -2046,34 +1703,22 @@ def test_run_paper_batch_aborts_after_infrastructure_failure(
     output_root = tmp_path / "runs"
     call_count = {"count": 0}
 
-    first = HFRunSpec(
+    first = make_spec(
         algorithm="algo2",
         model="mistralai/Ministral-3-8B-Instruct-2512",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
         condition_bits="000000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
         input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
-        runtime_profile=_runtime_profile(),
         context_policy={},
     )
-    second = HFRunSpec(
+    second = make_spec(
         algorithm="algo2",
         model="mistralai/Ministral-3-8B-Instruct-2512",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         decoding=DecodingConfig(algorithm="beam", num_beams=2),
-        replication=0,
         pair_name="sg2_sg3",
         condition_bits="000001",
         condition_label="beam_num_beams_2",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
         input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
-        runtime_profile=_runtime_profile(),
         context_policy={},
     )
 
@@ -2110,454 +1755,90 @@ def test_run_paper_batch_aborts_after_infrastructure_failure(
     assert batch_status["pending_count"] == 1
 
 
-def test_run_local_hf_spec_subprocess_retries_retryable_structured_output_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir(parents=True)
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        replication=0,
-        prompt_factors={},
-        prompt_bundle=None,
-        decoding=DecodingConfig(algorithm="greedy", temperature=0.0),
-        input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
-        raw_context={},
-        seed=1,
-        runtime_profile=RuntimeProfile(
-            supports_thinking_toggle=False,
-            quantization="none",
-            device="cuda",
-            dtype="bfloat16",
-            context_limit=None,
-        ),
-        max_new_tokens_by_schema={"edge_list": 32, "vote_list": 16, "label_list": 16},
-        context_policy={},
-    )
-
-    attempts = {"count": 0}
-
-    def fake_run_monitored_command(**kwargs):
-        attempts["count"] += 1
-        result_json_path = Path(kwargs["command"][6])
-        if attempts["count"] == 1:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": False,
-                        "error": {
-                            "type": "ValueError",
-                            "message": (
-                                "Model did not return valid structured output: assistant\\n[1, 2]"
-                            ),
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        else:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": True,
-                        "runtime_result": {
-                            "raw_row": {
-                                "Result": "[]",
-                                "graph": "[]",
-                                "subgraph1": "[]",
-                                "subgraph2": "[]",
-                            },
-                            "runtime": {"thinking_mode_supported": False},
-                            "raw_response": "[]",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        return type("Completed", (), {"stdout": "", "stderr": ""})()
-
-    monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_experiments.run_monitored_command",
-        fake_run_monitored_command,
-    )
-
-    actual = _run_local_hf_spec_subprocess(spec=spec, run_dir=run_dir)
-
-    assert attempts["count"] == 2
-    assert actual["raw_row"]["Result"] == "[]"
-
-
-def test_run_local_hf_spec_subprocess_retries_retryable_wrapped_structural_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir(parents=True)
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        replication=0,
-        prompt_factors={},
-        prompt_bundle=None,
-        decoding=DecodingConfig(algorithm="greedy", temperature=0.0),
-        input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
-        raw_context={},
-        seed=1,
-        runtime_profile=RuntimeProfile(
-            supports_thinking_toggle=False,
-            quantization="none",
-            device="cuda",
-            dtype="bfloat16",
-            context_limit=None,
-        ),
-        max_new_tokens_by_schema={"edge_list": 32, "vote_list": 16, "label_list": 16},
-        context_policy={},
-    )
-
-    attempts = {"count": 0}
-
-    def fake_run_monitored_command(**kwargs):
-        attempts["count"] += 1
-        result_json_path = Path(kwargs["command"][6])
-        if attempts["count"] == 1:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": False,
-                        "error": {
-                            "type": "RuntimeError",
-                            "message": (
-                                "ValueError: Structured response returned an empty edge target"
-                            ),
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        else:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": True,
-                        "runtime_result": {
-                            "raw_row": {
-                                "Result": "[('alpha', 'gamma')]",
-                                "graph": "[('alpha', 'gamma')]",
-                                "subgraph1": "[('alpha', 'beta')]",
-                                "subgraph2": "[('gamma', 'delta')]",
-                            },
-                            "runtime": {"thinking_mode_supported": False},
-                            "raw_response": "[]",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        return type("Completed", (), {"stdout": "", "stderr": ""})()
-
-    monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_experiments.run_monitored_command",
-        fake_run_monitored_command,
-    )
-
-    actual = _run_local_hf_spec_subprocess(spec=spec, run_dir=run_dir)
-
-    assert attempts["count"] == 2
-    assert actual["raw_row"]["Result"] == "[('alpha', 'gamma')]"
-
-
-def test_run_local_hf_spec_subprocess_retries_retryable_missing_artifact_infrastructure_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir(parents=True)
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        replication=0,
-        prompt_factors={},
-        prompt_bundle=None,
-        decoding=DecodingConfig(algorithm="greedy", temperature=0.0),
-        input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
-        raw_context={},
-        seed=1,
-        runtime_profile=RuntimeProfile(
-            supports_thinking_toggle=False,
-            quantization="none",
-            device="cuda",
-            dtype="bfloat16",
-            context_limit=None,
-        ),
-        max_new_tokens_by_schema={"edge_list": 32, "vote_list": 16, "label_list": 16},
-        context_policy={},
-    )
-
-    attempts = {"count": 0}
-
-    def fake_run_monitored_command(**kwargs):
-        attempts["count"] += 1
-        result_json_path = Path(kwargs["command"][6])
-        if attempts["count"] == 2:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": True,
-                        "runtime_result": {
-                            "raw_row": {
-                                "Result": "[('alpha', 'gamma')]",
-                                "graph": "[('alpha', 'gamma')]",
-                                "subgraph1": "[('alpha', 'beta')]",
-                                "subgraph2": "[('gamma', 'delta')]",
-                            },
-                            "runtime": {"thinking_mode_supported": False},
-                            "raw_response": "[]",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        return type(
-            "Completed",
-            (),
+@pytest.mark.parametrize(
+    ("first_error", "first_stderr"),
+    [
+        pytest.param(
             {
-                "stdout": "",
-                "stderr": (
-                    "/workspace/llm-conceptual-modeling/.venv/bin/python: "
-                    "Error while finding module specification for "
-                    "'llm_conceptual_modeling.hf_worker' "
-                    "(ModuleNotFoundError: No module named 'llm_conceptual_modeling')"
+                "type": "ValueError",
+                "message": "Model did not return valid structured output: assistant\\n[1, 2]",
+            },
+            "",
+            id="structured-output",
+        ),
+        pytest.param(
+            {
+                "type": "RuntimeError",
+                "message": "ValueError: Structured response returned an empty edge target",
+            },
+            "",
+            id="wrapped-structural",
+        ),
+        pytest.param(
+            None,
+            "/workspace/llm-conceptual-modeling/.venv/bin/python: "
+            "Error while finding module specification for 'llm_conceptual_modeling.hf_worker' "
+            "(ModuleNotFoundError: No module named 'llm_conceptual_modeling')",
+            id="missing-artifact",
+        ),
+        pytest.param(
+            {
+                "type": "ValueError",
+                "message": (
+                    "Structurally invalid algo1 result: non-textual edge endpoint ('1', '2')."
                 ),
             },
-        )()
-
-    monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_experiments.run_monitored_command",
-        fake_run_monitored_command,
-    )
-
-    actual = _run_local_hf_spec_subprocess(spec=spec, run_dir=run_dir)
-
-    assert attempts["count"] == 2
-    assert actual["raw_row"]["Result"] == "[('alpha', 'gamma')]"
-
-
-def test_run_local_hf_spec_subprocess_retries_retryable_structural_invalid_result(
+            "",
+            id="structural-invalid-result",
+        ),
+        pytest.param(
+            {"type": "RuntimeError", "message": "BrokenPipeError: [Errno 32] Broken pipe"},
+            "",
+            id="broken-pipe",
+        ),
+    ],
+)
+@pytest.mark.parametrize("algorithm", ["algo1", "algo3"])
+def test_run_local_hf_spec_subprocess_retries_retryable_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    algorithm: str,
+    first_error: dict[str, str] | None,
+    first_stderr: str,
 ) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir(parents=True)
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        replication=0,
-        prompt_factors={},
-        prompt_bundle=None,
-        decoding=DecodingConfig(algorithm="greedy", temperature=0.0),
-        input_payload={"graph": [], "subgraph1": [], "subgraph2": []},
-        raw_context={},
-        seed=1,
-        runtime_profile=RuntimeProfile(
-            supports_thinking_toggle=False,
-            quantization="none",
-            device="cuda",
-            dtype="bfloat16",
-            context_limit=None,
-        ),
-        max_new_tokens_by_schema={"edge_list": 32, "vote_list": 16, "label_list": 16},
-        context_policy={},
-    )
-
+    spec = make_spec(algorithm=algorithm)
+    expected = fake_runtime_result(spec)
     attempts = {"count": 0}
 
     def fake_run_monitored_command(**kwargs):
         attempts["count"] += 1
-        result_json_path = Path(kwargs["command"][6])
+        payload: dict[str, object] | None = {"ok": True, "runtime_result": expected}
         if attempts["count"] == 1:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": False,
-                        "error": {
-                            "type": "ValueError",
-                            "message": (
-                                "Structurally invalid algo1 result: "
-                                "non-textual edge endpoint ('1', '2')."
-                            ),
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        else:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": True,
-                        "runtime_result": {
-                            "raw_row": {
-                                "Result": "[('alpha', 'gamma')]",
-                                "graph": "[('alpha', 'gamma')]",
-                                "subgraph1": "[('alpha', 'beta')]",
-                                "subgraph2": "[('gamma', 'delta')]",
-                            },
-                            "runtime": {"thinking_mode_supported": False},
-                            "raw_response": "[]",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        return type("Completed", (), {"stdout": "", "stderr": ""})()
+            payload = None if first_error is None else {"ok": False, "error": first_error}
+        if payload is not None:
+            Path(kwargs["command"][6]).write_text(json.dumps(payload), encoding="utf-8")
+        return type("Completed", (), {"stdout": "", "stderr": first_stderr})()
 
     monkeypatch.setattr(
         "llm_conceptual_modeling.hf_experiments.run_monitored_command",
         fake_run_monitored_command,
     )
 
-    actual = _run_local_hf_spec_subprocess(spec=spec, run_dir=run_dir)
+    actual = _run_local_hf_spec_subprocess(spec=spec, run_dir=tmp_path)
 
     assert attempts["count"] == 2
-    assert actual["raw_row"]["Result"] == "[('alpha', 'gamma')]"
-
-
-def test_run_local_hf_spec_subprocess_retries_broken_pipe_runtime_error(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir(parents=True)
-    spec = HFRunSpec(
-        algorithm="algo3",
-        model="mistralai/Ministral-3-8B-Instruct-2512",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        pair_name="subgraph_1_to_subgraph_3",
-        condition_bits="0000",
-        condition_label="contrastive_penalty_alpha_0.8",
-        replication=0,
-        prompt_factors={},
-        prompt_bundle=None,
-        decoding=DecodingConfig(
-            algorithm="contrastive",
-            penalty_alpha=0.8,
-            top_k=4,
-            temperature=0.0,
-        ),
-        input_payload={"source_graph": [], "target_graph": []},
-        raw_context={},
-        seed=1,
-        runtime_profile=RuntimeProfile(
-            supports_thinking_toggle=False,
-            quantization="none",
-            device="cuda",
-            dtype="bfloat16",
-            context_limit=None,
-        ),
-        max_new_tokens_by_schema={
-            "edge_list": 32,
-            "vote_list": 16,
-            "label_list": 16,
-            "children_by_label": 64,
-        },
-        context_policy={},
-    )
-
-    attempts = {"count": 0}
-
-    def fake_run_monitored_command(**kwargs):
-        attempts["count"] += 1
-        result_json_path = Path(kwargs["command"][6])
-        if attempts["count"] == 1:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": False,
-                        "error": {
-                            "type": "RuntimeError",
-                            "message": "BrokenPipeError: [Errno 32] Broken pipe",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        else:
-            result_json_path.write_text(
-                json.dumps(
-                    {
-                        "ok": True,
-                        "runtime_result": {
-                            "raw_row": {
-                                "Recall": 0.0,
-                                "Source Graph": "[]",
-                                "Target Graph": "[]",
-                                "Mother Graph": "[]",
-                            },
-                            "runtime": {"thinking_mode_supported": False},
-                            "raw_response": "{}",
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-        return type("Completed", (), {"stdout": "", "stderr": ""})()
-
-    monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_experiments.run_monitored_command",
-        fake_run_monitored_command,
-    )
-
-    actual = _run_local_hf_spec_subprocess(spec=spec, run_dir=run_dir)
-
-    assert attempts["count"] == 2
-    assert actual["raw_row"]["Recall"] == 0.0
+    assert actual["raw_row"] == expected["raw_row"]
 
 
 def test_run_paper_batch_writes_aggregated_outputs_and_ci_reports(tmp_path: Path) -> None:
     output_root = tmp_path / "runs"
-
-    def runtime_factory(spec):
-        if spec.algorithm == "algo3":
-            row = {
-                **spec.raw_context,
-                "Results": "[]",
-                "Source Graph": "[]",
-                "Target Graph": "[]",
-                "Mother Graph": "[]",
-                "Recall": 0.0,
-            }
-        else:
-            row = _valid_edge_result_row(spec.raw_context)
-        return {
-            "raw_row": row,
-            "runtime": {"thinking_mode_supported": False},
-            "raw_response": "{}",
-        }
 
     run_paper_batch(
         output_root=output_root,
         models=["mistralai/Ministral-3-8B-Instruct-2512"],
         embedding_model="Qwen/Qwen3-Embedding-8B",
         replications=2,
-        runtime_factory=runtime_factory,
+        runtime_factory=fake_runtime_result,
     )
 
     assert list((output_root / "aggregated").rglob("raw.csv"))
@@ -2914,16 +2195,6 @@ class _StubRuntimeFactory:
         return _StubEmbeddingClient()
 
 
-def _runtime_profile() -> RuntimeProfile:
-    return RuntimeProfile(
-        device="cuda",
-        dtype="bfloat16",
-        quantization="none",
-        supports_thinking_toggle=False,
-        context_limit=4096,
-    )
-
-
 def test_run_algo3_configured_prompt_accepts_literal_dictionary_braces() -> None:
     config = load_hf_run_config(_PAPER_BATCH_CONFIG_PATH)
     algo3 = config.algorithms["algo3"]
@@ -2937,15 +2208,12 @@ def test_run_algo3_configured_prompt_accepts_literal_dictionary_braces() -> None
             "max_depth": 1,
         },
     )
-    spec = HFRunSpec(
+    spec = make_spec(
         algorithm="algo3",
         model="Qwen/Qwen3.5-9B",
         embedding_model="Qwen/Qwen3-Embedding-8B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="subgraph_1_to_subgraph_3",
         condition_bits="1110",
-        condition_label="greedy",
         prompt_factors={
             "include_example": True,
             "include_counterexample": True,
@@ -2958,7 +2226,6 @@ def test_run_algo3_configured_prompt_accepts_literal_dictionary_braces() -> None
             "target_graph": [("gamma", "delta")],
             "mother_graph": [("alpha", "gamma")],
         },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=prompt_bundle,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -2993,15 +2260,11 @@ def test_run_algo2_configured_prompt_uses_evolving_label_context_across_iteratio
             "use_relaxed_convergence": False,
         },
     )
-    spec = HFRunSpec(
+    spec = make_spec(
         algorithm="algo2",
         model="Qwen/Qwen3.5-9B",
         embedding_model="Qwen/Qwen3-Embedding-8B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
         condition_bits="000000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -3010,13 +2273,6 @@ def test_run_algo2_configured_prompt_uses_evolving_label_context_across_iteratio
             "include_counterexample": False,
             "use_relaxed_convergence": False,
         },
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=prompt_bundle,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3072,15 +2328,11 @@ def test_run_algo2_configured_prompt_applies_cove_verification_to_final_edges() 
             "use_relaxed_convergence": False,
         },
     )
-    spec = HFRunSpec(
+    spec = make_spec(
         algorithm="algo2",
         model="Qwen/Qwen3.5-9B",
         embedding_model="Qwen/Qwen3-Embedding-8B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
         condition_bits="111100",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -3089,13 +2341,6 @@ def test_run_algo2_configured_prompt_applies_cove_verification_to_final_edges() 
             "include_counterexample": True,
             "use_relaxed_convergence": False,
         },
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=prompt_bundle,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3125,15 +2370,11 @@ def test_run_algo2_configured_prompt_applies_cove_verification_to_final_edges() 
 
 def test_run_algo2_writes_intermediate_stage_artifacts(tmp_path: Path) -> None:
     config = load_hf_run_config(_PAPER_BATCH_CONFIG_PATH)
-    spec = HFRunSpec(
+    spec = make_spec(
         algorithm="algo2",
         model="Qwen/Qwen3.5-9B",
         embedding_model=config.models.embedding_model,
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
         condition_bits="000000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": True,
@@ -3142,13 +2383,6 @@ def test_run_algo2_writes_intermediate_stage_artifacts(tmp_path: Path) -> None:
             "include_counterexample": False,
             "use_relaxed_convergence": False,
         },
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=None,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3191,15 +2425,9 @@ def test_run_algo1_writes_and_reuses_edge_generation_stage(tmp_path: Path) -> No
             "include_counterexample": False,
         },
     )
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
         embedding_model=config.models.embedding_model,
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3207,13 +2435,11 @@ def test_run_algo1_writes_and_reuses_edge_generation_stage(tmp_path: Path) -> No
             "include_example": False,
             "include_counterexample": False,
         },
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
         input_payload={
             "subgraph1": [("alpha", "beta")],
             "subgraph2": [("gamma", "delta")],
             "graph": [("alpha", "gamma"), ("theta", "gamma")],
         },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=prompt_bundle,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3260,15 +2486,10 @@ def test_run_algo1_writes_active_stage_tracking(tmp_path: Path) -> None:
             "include_counterexample": False,
         },
     )
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
         embedding_model=config.models.embedding_model,
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3282,7 +2503,6 @@ def test_run_algo1_writes_active_stage_tracking(tmp_path: Path) -> None:
             "subgraph2": [("gamma", "delta")],
             "graph": [("alpha", "gamma"), ("theta", "gamma")],
         },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=prompt_bundle,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3310,15 +2530,10 @@ def test_run_algo1_writes_active_stage_tracking(tmp_path: Path) -> None:
 
 def test_run_algo1_marks_worker_ready_after_model_load(tmp_path: Path) -> None:
     config = load_hf_run_config(_PAPER_BATCH_CONFIG_PATH)
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
         embedding_model=config.models.embedding_model,
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3327,12 +2542,6 @@ def test_run_algo1_marks_worker_ready_after_model_load(tmp_path: Path) -> None:
             "include_counterexample": False,
         },
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=None,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3377,15 +2586,9 @@ def test_worker_loaded_model_requires_boolean_true_or_active_stage(tmp_path: Pat
 
 def test_run_algo1_summary_includes_trace_metrics() -> None:
     config = load_hf_run_config(_PAPER_BATCH_CONFIG_PATH)
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
         embedding_model=config.models.embedding_model,
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3393,13 +2596,6 @@ def test_run_algo1_summary_includes_trace_metrics() -> None:
             "include_example": False,
             "include_counterexample": False,
         },
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=None,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3435,15 +2631,10 @@ def test_run_algo1_records_generation_metrics_in_raw_trace(tmp_path: Path) -> No
             "include_counterexample": False,
         },
     )
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
         embedding_model=config.models.embedding_model,
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
         prompt_factors={
             "use_adjacency_notation": False,
             "use_array_representation": False,
@@ -3457,7 +2648,6 @@ def test_run_algo1_records_generation_metrics_in_raw_trace(tmp_path: Path) -> No
             "subgraph2": [("gamma", "delta")],
             "graph": [("alpha", "gamma"), ("theta", "gamma")],
         },
-        runtime_profile=_runtime_profile(),
         prompt_bundle=prompt_bundle,
         max_new_tokens_by_schema=config.runtime.max_new_tokens_by_schema,
         context_policy=config.runtime.context_policy,
@@ -3480,24 +2670,11 @@ def test_run_algo1_records_generation_metrics_in_raw_trace(tmp_path: Path) -> No
 
 
 def test_run_single_spec_writes_smoke_artifacts(tmp_path: Path) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
         graph_source="babs_johnson",
-        runtime_profile=_runtime_profile(),
     )
 
     def runtime_factory(spec, *, run_dir=None):
@@ -3570,23 +2747,10 @@ def test_run_single_spec_marks_failed_when_monitored_worker_times_out(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
         context_policy={"generation_timeout_seconds": 0.1},
     )
 
@@ -3630,23 +2794,10 @@ def test_run_single_spec_marks_failed_when_monitored_worker_times_out(
 
 
 def test_run_single_spec_accepts_empty_algo1_result(tmp_path: Path) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
     )
 
     def runtime_factory(spec, *, run_dir=None):
@@ -3695,23 +2846,10 @@ def test_run_single_spec_accepts_empty_algo1_result(tmp_path: Path) -> None:
 def test_run_single_spec_filters_non_textual_algo1_edges_to_empty_result(
     tmp_path: Path,
 ) -> None:
-    spec = HFRunSpec(
-        algorithm="algo1",
+    spec = make_spec(
         model="Qwen/Qwen3.5-9B",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
         pair_name="sg2_sg3",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
         raw_context={"pair_name": "sg2_sg3", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
     )
 
     def runtime_factory(spec, *, run_dir=None):

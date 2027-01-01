@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from llm_conceptual_modeling.algo2.embeddings import (
     MistralEmbeddingClient,
@@ -76,6 +77,7 @@ def test_mistral_embedding_client_calls_sdk_create_with_expected_payload() -> No
     }
 
 
+@pytest.mark.usefixtures("no_retry_sleep")
 def test_mistral_embedding_client_retries_transient_transport_errors() -> None:
     calls = {"count": 0}
 
