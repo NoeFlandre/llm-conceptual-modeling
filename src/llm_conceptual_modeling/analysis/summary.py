@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 import pandas as pd
 
 from llm_conceptual_modeling.common.csv_schema import assert_required_columns
@@ -11,13 +13,26 @@ def write_grouped_metric_summary(
     group_by: list[str],
     metrics: list[str],
 ) -> None:
+    output = build_grouped_metric_summary(
+        ((str(path), pd.read_csv(path)) for path in input_csv_paths),
+        group_by=group_by,
+        metrics=metrics,
+    )
+    output.to_csv(output_csv_path, index=False)
+
+
+def build_grouped_metric_summary(
+    source_frames: Iterable[tuple[str, pd.DataFrame]],
+    *,
+    group_by: list[str],
+    metrics: list[str],
+) -> pd.DataFrame:
+    """Summarize each `(source_input, dataframe)` pair without modifying the dataframe."""
     metric_frames: list[pd.DataFrame] = []
-    for input_csv_path in input_csv_paths:
-        dataframe = pd.read_csv(input_csv_path)
+    for source_input, dataframe in source_frames:
         assert_required_columns(dataframe, group_by, label="group-by columns")
         assert_required_columns(dataframe, metrics, label="metric columns")
 
-        source_input = str(input_csv_path)
         for metric in metrics:
             summary = (
                 dataframe.groupby(group_by, dropna=False)[metric]
@@ -47,5 +62,4 @@ def write_grouped_metric_summary(
         "ci95_low",
         "ci95_high",
     ]
-    output = output[ordered_columns]
-    output.to_csv(output_csv_path, index=False)
+    return output[ordered_columns]

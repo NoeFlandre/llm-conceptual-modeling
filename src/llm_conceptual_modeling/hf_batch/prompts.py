@@ -10,10 +10,8 @@ def build_prompt_bundle(
     *,
     algorithm_name: str,
     algorithm_config: Any,
-    active_high_factors: list[str] | None = None,
     prompt_factors: dict[str, bool | int],
 ) -> dict[str, str]:
-    _ = active_high_factors
     if algorithm_name == "algo1":
         return _build_algo1_prompt_bundle(algorithm_config, prompt_factors=prompt_factors)
     if algorithm_name == "algo2":

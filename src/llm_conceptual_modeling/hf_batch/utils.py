@@ -85,16 +85,6 @@ def derive_run_seed(
     return int(digest[:8], 16)
 
 
-def default_runtime_profile_provider(_model: str) -> RuntimeProfile:
-    return RuntimeProfile(
-        device="cuda",
-        dtype="bfloat16",
-        quantization="none",
-        supports_thinking_toggle=False,
-        context_limit=None,
-    )
-
-
 def condition_label(decoding: DecodingConfig) -> str:
     if decoding.algorithm == "greedy":
         return "greedy"
@@ -320,14 +310,6 @@ def add_decoding_factor_columns(frame: pd.DataFrame) -> pd.DataFrame:
     augmented["Beam Width Level"] = augmented.apply(_beam_width_level, axis=1)
     augmented["Contrastive Penalty Level"] = augmented.apply(_contrastive_penalty_level, axis=1)
     return augmented
-
-
-def beam_width_level(row: pd.Series) -> int:
-    return _beam_width_level(row)
-
-
-def contrastive_penalty_level(row: pd.Series) -> int:
-    return _contrastive_penalty_level(row)
 
 
 def _beam_width_level(row: pd.Series) -> int:

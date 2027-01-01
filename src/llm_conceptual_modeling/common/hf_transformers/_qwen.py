@@ -9,16 +9,12 @@ from __future__ import annotations
 
 import importlib
 from contextlib import contextmanager
-from typing import Any, Protocol
+from typing import Any
 
 from llm_conceptual_modeling.common.hf_transformers._policy import (
     _QWEN_CHAT_MODEL,
     DecodingConfig,
 )
-
-
-class _SliceableTensor(Protocol):
-    def __getitem__(self, key: object) -> object: ...
 
 
 def _get_load_qwen_dynamic_cache_type() -> Any:

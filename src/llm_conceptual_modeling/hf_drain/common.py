@@ -200,10 +200,6 @@ def _work_item_sort_key(item: DrainWorkItem) -> tuple[int, int, int, int, str]:
     )
 
 
-def _order_drain_queue(queue: list[DrainWorkItem]) -> list[DrainWorkItem]:
-    return sorted(queue, key=_work_item_sort_key)
-
-
 def _normalize_drain_phase(phase: str) -> str:
     normalized = phase.strip().lower()
     if normalized not in {SAFE_PHASE, RISKY_PHASE, "all"}:

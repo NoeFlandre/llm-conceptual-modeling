@@ -40,10 +40,6 @@ def wordnet_label_lexicon_json_path() -> Path:
     return _inputs_root() / "wordnet_label_lexicon.json"
 
 
-def open_weight_map_extension_manifest_path() -> Path:
-    return _inputs_root() / "open_weight_map_extension" / "manifest.yaml"
-
-
 def load_algo2_thesaurus() -> dict[str, dict[str, list[str]]]:
     raw_text = algo2_thesaurus_json_path().read_text()
     parsed_thesaurus = json.loads(raw_text)

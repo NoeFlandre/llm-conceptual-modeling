@@ -17,7 +17,6 @@ from llm_conceptual_modeling.hf_worker.result import (
     raise_missing_result_artifact,
 )
 from llm_conceptual_modeling.hf_worker.state import (
-    mark_worker_loading_model,
     mark_worker_prefetching_model,
     mark_worker_ready_for_execution,
     read_worker_state,
@@ -32,7 +31,6 @@ __all__ = [
     "load_runtime_result",
     "load_worker_request",
     "main",
-    "mark_worker_loading_model",
     "mark_worker_prefetching_model",
     "mark_worker_ready_for_execution",
     "raise_missing_result_artifact",

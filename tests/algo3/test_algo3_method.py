@@ -3,7 +3,7 @@ from llm_conceptual_modeling.algo3.method import (
     build_tree_expander,
     execute_method3,
 )
-from llm_conceptual_modeling.algo3.tree import TreeExpansionNode
+from llm_conceptual_modeling.algo3.types import TreeExpansionNode
 
 
 def test_execute_method3_returns_tree_expansion_result() -> None:

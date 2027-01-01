@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -10,21 +9,17 @@ from llm_conceptual_modeling.hf_batch.run_artifacts import (
     clear_retry_artifacts as _clear_retry_artifacts,
 )
 from llm_conceptual_modeling.hf_batch.types import HFRunSpec, RuntimeResult
-from llm_conceptual_modeling.hf_batch.utils import slugify_model as _slugify_model
 from llm_conceptual_modeling.hf_batch.utils import write_json as _write_json
 from llm_conceptual_modeling.hf_execution.helpers import (
     _is_retryable_missing_result_artifact,
     build_worker_command,
     is_retryable_worker_error,
-    resolve_max_requests_per_worker_process,
-    resolve_worker_process_mode,
 )
 from llm_conceptual_modeling.hf_execution.subprocess import (
     MonitoredCommandTimeout,
     build_hf_download_environment,
     run_monitored_command,
 )
-from llm_conceptual_modeling.hf_worker.persistent import PersistentHFWorkerSession
 from llm_conceptual_modeling.hf_worker.policy import (
     resolve_run_retry_attempts,
     resolve_stage_timeout_seconds,
@@ -123,50 +118,3 @@ def run_local_hf_spec_subprocess(
         return runtime_result
 
     raise RuntimeError("HF worker retry loop exhausted without a terminal result.")
-
-
-def run_local_hf_spec(
-    *,
-    spec: HFRunSpec,
-    run_dir: Path,
-    output_root: Path,
-    persistent_sessions: dict[str, PersistentHFWorkerSession],
-    persistent_worker_session_cls: type[PersistentHFWorkerSession] | None = None,
-) -> RuntimeResult:
-    if persistent_worker_session_cls is None:
-        from llm_conceptual_modeling.hf_worker.persistent import (
-            PersistentHFWorkerSession as persistent_worker_session_cls,
-        )
-    _close_incompatible_persistent_sessions(
-        spec=spec,
-        persistent_sessions=persistent_sessions,
-    )
-    if resolve_worker_process_mode(spec.context_policy) != "persistent":
-        return run_local_hf_spec_subprocess(spec=spec, run_dir=run_dir)
-    session = persistent_sessions.get(spec.model)
-    if session is None:
-        queue_dir = output_root / "worker-queues" / _slugify_model(spec.model)
-        session = persistent_worker_session_cls(
-            queue_dir=queue_dir,
-            worker_python=sys.executable,
-            max_requests_per_process=resolve_max_requests_per_worker_process(spec.context_policy),
-        )
-        persistent_sessions[spec.model] = session
-    return session.run_spec(spec=spec, run_dir=run_dir)
-
-
-def _close_incompatible_persistent_sessions(
-    *,
-    spec: HFRunSpec,
-    persistent_sessions: dict[str, PersistentHFWorkerSession],
-) -> None:
-    if not persistent_sessions:
-        return
-    model_names_to_close = [
-        model_name
-        for model_name in persistent_sessions
-        if model_name != spec.model
-    ]
-    for model_name in model_names_to_close:
-        session = persistent_sessions.pop(model_name)
-        session.close()

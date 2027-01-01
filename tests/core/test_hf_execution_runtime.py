@@ -5,57 +5,28 @@ from pathlib import Path
 
 import pytest
 
-from llm_conceptual_modeling.common.hf_transformers import DecodingConfig, RuntimeProfile
+from llm_conceptual_modeling.common.hf_transformers import DecodingConfig
 from llm_conceptual_modeling.hf_execution.subprocess import MonitoredCommandTimeout
 from llm_conceptual_modeling.hf_experiments import HFRunSpec
-
-
-def _runtime_profile() -> RuntimeProfile:
-    return RuntimeProfile(
-        device="cuda",
-        dtype="bfloat16",
-        quantization="none",
-        supports_thinking_toggle=False,
-        context_limit=4096,
-    )
+from tests.core.hf_builders import make_spec
 
 
 def _algo1_spec(*, context_policy: dict[str, object] | None = None) -> HFRunSpec:
-    return HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy", temperature=0.0),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    return make_spec(
         context_policy=context_policy or {},
     )
 
 
 def _contrastive_spec(*, context_policy: dict[str, object] | None = None) -> HFRunSpec:
-    return HFRunSpec(
+    return make_spec(
         algorithm="algo3",
         model="mistralai/Ministral-3-8B-Instruct-2512",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
         decoding=DecodingConfig(algorithm="contrastive", penalty_alpha=0.8, top_k=4),
-        replication=0,
         pair_name="subgraph_1_to_subgraph_3",
         condition_bits="1000",
         condition_label="contrastive_penalty_alpha_0.8",
-        prompt_factors={},
         raw_context={"pair_name": "subgraph_1_to_subgraph_3", "Repetition": 0},
         input_payload={"source_graph": [], "target_graph": []},
-        runtime_profile=_runtime_profile(),
         context_policy=context_policy or {},
     )
 
@@ -110,25 +81,9 @@ def test_run_local_hf_spec_persistent_mode_reuses_existing_session(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    from llm_conceptual_modeling.hf_execution.runtime import run_local_hf_spec
+    from llm_conceptual_modeling.hf_experiments import _run_local_hf_spec
 
-    spec = HFRunSpec(
-        algorithm="algo1",
-        model="allenai/Olmo-3-7B-Instruct",
-        embedding_model="Qwen/Qwen3-Embedding-0.6B",
-        decoding=DecodingConfig(algorithm="greedy"),
-        replication=0,
-        pair_name="sg1_sg2",
-        condition_bits="00000",
-        condition_label="greedy",
-        prompt_factors={},
-        raw_context={"pair_name": "sg1_sg2", "Repetition": 0},
-        input_payload={
-            "subgraph1": [("alpha", "beta")],
-            "subgraph2": [("gamma", "delta")],
-            "graph": [("alpha", "gamma")],
-        },
-        runtime_profile=_runtime_profile(),
+    spec = make_spec(
         context_policy={
             "worker_process_mode": "persistent",
             "max_requests_per_worker_process": 9,
@@ -161,17 +116,17 @@ def test_run_local_hf_spec_persistent_mode_reuses_existing_session(
             }
 
     monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_worker.persistent.PersistentHFWorkerSession",
+        "llm_conceptual_modeling.hf_experiments.PersistentHFWorkerSession",
         FakeSession,
     )
 
-    first_result = run_local_hf_spec(
+    first_result = _run_local_hf_spec(
         spec=spec,
         run_dir=run_dir,
         output_root=output_root,
         persistent_sessions=persistent_sessions,
     )
-    second_result = run_local_hf_spec(
+    second_result = _run_local_hf_spec(
         spec=spec,
         run_dir=run_dir,
         output_root=output_root,
@@ -188,7 +143,7 @@ def test_run_local_hf_spec_uses_persistent_session_for_contrastive_runs_in_persi
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    from llm_conceptual_modeling.hf_execution.runtime import run_local_hf_spec
+    from llm_conceptual_modeling.hf_experiments import _run_local_hf_spec
 
     spec = _contrastive_spec(
         context_policy={
@@ -226,11 +181,11 @@ def test_run_local_hf_spec_uses_persistent_session_for_contrastive_runs_in_persi
             }
 
     monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_worker.persistent.PersistentHFWorkerSession",
+        "llm_conceptual_modeling.hf_experiments.PersistentHFWorkerSession",
         FakeSession,
     )
 
-    result = run_local_hf_spec(
+    result = _run_local_hf_spec(
         spec=spec,
         run_dir=run_dir,
         output_root=output_root,
@@ -246,7 +201,7 @@ def test_run_local_hf_spec_closes_other_model_sessions_before_reusing_persistent
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    from llm_conceptual_modeling.hf_execution.runtime import run_local_hf_spec
+    from llm_conceptual_modeling.hf_experiments import _run_local_hf_spec
 
     spec = _algo1_spec(
         context_policy={
@@ -283,14 +238,14 @@ def test_run_local_hf_spec_closes_other_model_sessions_before_reusing_persistent
             }
 
     monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_worker.persistent.PersistentHFWorkerSession",
+        "llm_conceptual_modeling.hf_experiments.PersistentHFWorkerSession",
         FakeSession,
     )
     persistent_sessions: dict[str, object] = {
         "Qwen/Qwen3.5-9B": ExistingSession(),
     }
 
-    result = run_local_hf_spec(
+    result = _run_local_hf_spec(
         spec=spec,
         run_dir=run_dir,
         output_root=output_root,
@@ -306,7 +261,7 @@ def test_run_local_hf_spec_keeps_matching_model_session_for_contrastive_persiste
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    from llm_conceptual_modeling.hf_execution.runtime import run_local_hf_spec
+    from llm_conceptual_modeling.hf_experiments import _run_local_hf_spec
 
     spec = _contrastive_spec(
         context_policy={
@@ -336,7 +291,7 @@ def test_run_local_hf_spec_keeps_matching_model_session_for_contrastive_persiste
             }
 
     monkeypatch.setattr(
-        "llm_conceptual_modeling.hf_worker.persistent.PersistentHFWorkerSession",
+        "llm_conceptual_modeling.hf_experiments.PersistentHFWorkerSession",
         ExistingSession,
     )
 
@@ -345,7 +300,7 @@ def test_run_local_hf_spec_keeps_matching_model_session_for_contrastive_persiste
         "mistralai/Ministral-3-8B-Instruct-2512": ExistingSession("mistral"),
     }
 
-    result = run_local_hf_spec(
+    result = _run_local_hf_spec(
         spec=spec,
         run_dir=run_dir,
         output_root=output_root,

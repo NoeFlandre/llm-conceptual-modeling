@@ -75,11 +75,3 @@ def run_full_verification() -> dict[str, object]:
 
 def emit_json(payload: dict[str, object]) -> None:
     print(json.dumps(payload))
-
-
-def _check(name: str, passed: bool, evidence: dict[str, object]) -> dict[str, object]:
-    return {
-        "name": name,
-        "status": "passed" if passed else "failed",
-        "evidence": evidence,
-    }

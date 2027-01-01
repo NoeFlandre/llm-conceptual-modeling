@@ -36,12 +36,6 @@ __all__ = [
     "write_baseline_comparison_bundle",
 ]
 
-_COMPARISON_BASELINE_STRATEGIES = [
-    "random-k",
-    "wordnet-ontology-match",
-]
-
-
 def write_baseline_comparison_bundle(
     *,
     results_root: PathLike,

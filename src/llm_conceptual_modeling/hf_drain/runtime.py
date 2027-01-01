@@ -13,6 +13,7 @@ from llm_conceptual_modeling.hf_drain.common import (
     _can_continue_adopted_run,
     _read_json_file,
     _status_is_stale,
+    read_results_sync_status,
 )
 from llm_conceptual_modeling.hf_drain.planning import build_drain_plan
 
@@ -40,10 +41,6 @@ def collect_root_runtime_status(results_root: Path) -> JsonDict:
         "watcher_identity": watcher_status.get("watcher_identity"),
         "watcher_last_success_at": watcher_status.get("last_success_at"),
     }
-
-
-def read_results_sync_status(results_root: Path) -> JsonDict:
-    return _read_json_file(results_root / "results-sync-status.json")
 
 
 def wait_for_root_phase_exit(

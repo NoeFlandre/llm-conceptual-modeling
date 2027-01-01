@@ -378,6 +378,7 @@ def test_mistral_chat_client_passes_correct_payload_to_sdk() -> None:
     assert json_schema["name"] == "edge_count"
 
 
+@pytest.mark.usefixtures("no_retry_sleep")
 def test_mistral_chat_client_retries_on_transient_httpx_connect_error() -> None:
     """MistralChatClient retries on httpx.ConnectError and succeeds on eventual success."""
     attempts = {"n": 0}

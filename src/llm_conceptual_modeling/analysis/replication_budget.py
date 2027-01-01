@@ -69,23 +69,6 @@ def required_total_runs(
     return max(required, observed_runs)
 
 
-def required_total_runs_from_row(
-    *,
-    observed_runs: int,
-    mean: float,
-    sample_std: float,
-    relative_half_width_target: float = 0.05,
-    z_score: float = 1.96,
-) -> int:
-    return required_total_runs(
-        observed_runs=observed_runs,
-        mean=mean,
-        sample_std=sample_std,
-        relative_half_width_target=relative_half_width_target,
-        z_score=z_score,
-    )
-
-
 def _requirement_status(row: pd.Series) -> str:
     if row["additional_runs_needed"] > 0:
         return "needs_more_runs"

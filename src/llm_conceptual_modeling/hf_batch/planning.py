@@ -3,7 +3,11 @@ from __future__ import annotations
 from itertools import product
 from typing import Any, Callable
 
-from llm_conceptual_modeling.common.graph_data import load_default_graph, load_graph_source
+from llm_conceptual_modeling.common.graph_data import (
+    GraphEdges,
+    load_default_graph,
+    load_graph_source,
+)
 from llm_conceptual_modeling.common.hf_transformers import (
     DecodingConfig,
     RuntimeProfile,
@@ -308,6 +312,7 @@ def _plan_paper_batch_from_config(
 ) -> list[HFRunSpec]:
     profile_provider = runtime_profile_provider or default_runtime_profile_provider
     selected_algorithms = set(algorithms or tuple(config.algorithms.keys()))
+    graphs = {source: load_graph_source(source) for source in config.graph_sources}
     specs: list[HFRunSpec] = []
     for model in config.models.chat_models:
         runtime_profile = profile_provider(model)
@@ -324,6 +329,7 @@ def _plan_paper_batch_from_config(
                                     model=model,
                                     decoding=decoding,
                                     graph_source=graph_source,
+                                    graph_edges=graphs[graph_source],
                                     replication=replication,
                                     runtime_profile=runtime_profile,
                                 )
@@ -335,6 +341,7 @@ def _plan_paper_batch_from_config(
                                     model=model,
                                     decoding=decoding,
                                     graph_source=graph_source,
+                                    graph_edges=graphs[graph_source],
                                     replication=replication,
                                     runtime_profile=runtime_profile,
                                 )
@@ -346,6 +353,7 @@ def _plan_paper_batch_from_config(
                                     model=model,
                                     decoding=decoding,
                                     graph_source=graph_source,
+                                    graph_edges=graphs[graph_source],
                                     replication=replication,
                                     runtime_profile=runtime_profile,
                                 )
@@ -363,10 +371,11 @@ def _plan_algo1_runs_from_config(
     model: str,
     decoding: DecodingConfig,
     graph_source: str,
+    graph_edges: tuple[GraphEdges, GraphEdges, GraphEdges, GraphEdges],
     replication: int,
     runtime_profile: RuntimeProfile,
 ) -> list[HFRunSpec]:
-    sg1, sg2, sg3, graph = load_graph_source(graph_source)
+    sg1, sg2, sg3, graph = graph_edges
     pair_lookup = {"sg1_sg2": (sg1, sg2), "sg2_sg3": (sg2, sg3), "sg3_sg1": (sg3, sg1)}
     algorithm_config = config.algorithms["algo1"]
     specs: list[HFRunSpec] = []
@@ -395,10 +404,11 @@ def _plan_algo2_runs_from_config(
     model: str,
     decoding: DecodingConfig,
     graph_source: str,
+    graph_edges: tuple[GraphEdges, GraphEdges, GraphEdges, GraphEdges],
     replication: int,
     runtime_profile: RuntimeProfile,
 ) -> list[HFRunSpec]:
-    sg1, sg2, sg3, graph = load_graph_source(graph_source)
+    sg1, sg2, sg3, graph = graph_edges
     pair_lookup = {"sg1_sg2": (sg1, sg2), "sg2_sg3": (sg2, sg3), "sg3_sg1": (sg3, sg1)}
     algorithm_config = config.algorithms["algo2"]
     specs: list[HFRunSpec] = []
@@ -427,10 +437,11 @@ def _plan_algo3_runs_from_config(
     model: str,
     decoding: DecodingConfig,
     graph_source: str,
+    graph_edges: tuple[GraphEdges, GraphEdges, GraphEdges, GraphEdges],
     replication: int,
     runtime_profile: RuntimeProfile,
 ) -> list[HFRunSpec]:
-    sg1, sg2, sg3, graph = load_graph_source(graph_source)
+    sg1, sg2, sg3, graph = graph_edges
     pair_lookup = {
         "subgraph_1_to_subgraph_3": ("subgraph_1", "subgraph_3", sg1, sg3),
         "subgraph_2_to_subgraph_1": ("subgraph_2", "subgraph_1", sg2, sg1),
@@ -492,7 +503,6 @@ def _build_configured_specs_for_pairs(
         prompt_bundle = build_prompt_bundle(
             algorithm_name=algorithm_name,
             algorithm_config=algorithm_config,
-            active_high_factors=active_high_factors,
             prompt_factors=runtime_fields,
         )
         condition_bits = "".join(

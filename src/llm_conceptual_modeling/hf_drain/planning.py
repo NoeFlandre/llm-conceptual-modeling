@@ -161,14 +161,3 @@ def _select_queue_for_phase(
     if phase == RISKY_PHASE:
         return risky_queue
     return [*safe_queue, *risky_queue]
-
-
-def _read_json_file(path: Path) -> JsonDict:
-    import json
-
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}

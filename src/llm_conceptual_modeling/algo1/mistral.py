@@ -7,7 +7,6 @@ The shared primitives (``MistralChatClient``, ``ChatCompletionClient``,
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -33,7 +32,6 @@ __all__ = [
     "build_cove_verifier",
     "build_direct_edge_prompt",
     "build_edge_generator",
-    "extract_vote_list_from_chat_content",
 ]
 
 
@@ -227,10 +225,6 @@ def _build_representation_explanation(
     )
 
 
-def extract_vote_list_from_chat_content(content: str) -> list[str]:
-    parsed_content = json.loads(content)
-    votes = parsed_content["votes"]
-    return [str(v) for v in votes]
 def build_edge_generator(
     chat_client: ChatCompletionClient,
     prompt_config: "Method1PromptConfig | None" = None,

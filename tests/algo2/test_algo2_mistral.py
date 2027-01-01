@@ -1,8 +1,6 @@
 import json
 from types import SimpleNamespace
 
-import httpx
-
 from llm_conceptual_modeling.algo2.mistral import (
     Method2PromptConfig,
     MistralChatClient,
@@ -11,7 +9,6 @@ from llm_conceptual_modeling.algo2.mistral import (
     build_edge_suggestion_prompt,
     build_label_expansion_prompt,
     build_label_proposer,
-    extract_label_list_from_chat_content,
 )
 
 
@@ -165,14 +162,6 @@ def test_build_prompt_prefix_reuses_shared_sections_for_both_prompt_builders() -
     assert "isConnected=" not in actual[4]
 
 
-def test_extract_label_list_from_chat_content_supports_json_schema_payload() -> None:
-    content = json.dumps({"labels": ["bridge_a", "bridge_b"]})
-
-    actual = extract_label_list_from_chat_content(content)
-
-    assert actual == ["bridge_a", "bridge_b"]
-
-
 def test_mistral_chat_client_calls_sdk_complete_with_expected_payload() -> None:
     captured_request: dict[str, object] = {}
 
@@ -230,46 +219,6 @@ def test_mistral_chat_client_calls_sdk_complete_with_expected_payload() -> None:
             },
         },
     }
-
-
-def test_mistral_chat_client_retries_transient_transport_errors() -> None:
-    calls = {"count": 0}
-
-    class FakeChat:
-        def complete(self, **kwargs: object) -> SimpleNamespace:
-            calls["count"] += 1
-            if calls["count"] < 3:
-                raise httpx.ConnectError("temporary network issue")
-            return _fake_chat_completion_response(json.dumps({"labels": ["bridge_a", "bridge_b"]}))
-
-    class FakeSDKClient:
-        def __init__(self) -> None:
-            self.chat = FakeChat()
-
-    client = MistralChatClient(
-        api_key="test-key",
-        model="mistral-small-2603",
-        sdk_client=FakeSDKClient(),
-    )
-
-    actual = client.complete_json(
-        prompt="expand labels",
-        schema_name="label_list",
-        schema={
-            "type": "object",
-            "properties": {
-                "labels": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                }
-            },
-            "required": ["labels"],
-            "additionalProperties": False,
-        },
-    )
-
-    assert actual == {"labels": ["bridge_a", "bridge_b"]}
-    assert calls["count"] == 3
 
 
 class FakeChatClient:

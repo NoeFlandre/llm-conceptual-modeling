@@ -3,12 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
+
 from llm_conceptual_modeling.analysis._stability_helpers import _slugify
 from llm_conceptual_modeling.analysis._summary_helpers import _build_metric_overview
 from llm_conceptual_modeling.analysis._summary_outputs import (
     write_summary_bundle_outputs,
 )
-from llm_conceptual_modeling.analysis.summary import write_grouped_metric_summary
+from llm_conceptual_modeling.analysis.summary import build_grouped_metric_summary
 from llm_conceptual_modeling.common.types import PathLike
 
 
@@ -78,6 +80,7 @@ def write_statistical_reporting_bundle(
                 f"No evaluated CSVs found for {algorithm_spec.algorithm} under {results_root}"
             )
 
+        source_frames = [(str(path), pd.read_csv(path)) for path in input_paths]
         algorithm_output_dir = output_dir_path / algorithm_spec.algorithm
         algorithm_output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -89,12 +92,11 @@ def write_statistical_reporting_bundle(
             summary_path = factor_output_dir / "grouped_metric_summary.csv"
             metric_overview_path = factor_output_dir / "metric_overview.csv"
 
-            write_grouped_metric_summary(
-                [str(path) for path in input_paths],
-                summary_path,
+            build_grouped_metric_summary(
+                source_frames,
                 group_by=[factor_spec.column],
                 metrics=list(factor_spec.metrics),
-            )
+            ).to_csv(summary_path, index=False)
 
             metric_overview = _build_metric_overview(
                 summary_path=summary_path,

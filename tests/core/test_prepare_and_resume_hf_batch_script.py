@@ -2,6 +2,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def test_prepare_and_resume_script_bootstraps_and_launches_resumable_batch() -> None:
     script_path = Path("scripts/vast/prepare_and_resume_hf_batch.sh")
@@ -544,7 +546,8 @@ PY
     assert "--json" in argv
 
 
-def test_drain_olmo_wrapper_sets_filter_and_sync_defaults(tmp_path: Path) -> None:
+@pytest.mark.parametrize("family", ["olmo", "qwen"])
+def test_drain_family_wrapper_sets_filter_and_sync_defaults(tmp_path: Path, family: str) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     results_root = tmp_path / "results"
@@ -586,12 +589,12 @@ PY
     env = os.environ.copy()
     env["UV_BIN"] = str(uv_stub)
     env["DRAIN_PLAN_ONLY"] = "1"
-    env["OLMO_QUICK_RESUME_SCRIPT"] = str(tmp_path / "quick_resume_stub.sh")
+    env[f"{family.upper()}_QUICK_RESUME_SCRIPT"] = str(tmp_path / "quick_resume_stub.sh")
 
     result = subprocess.run(
         [
             "bash",
-            "scripts/vast/drain_olmo_batches_from_ssh.sh",
+            f"scripts/vast/drain_{family}_batches_from_ssh.sh",
             "ssh -p 12345 root@127.0.0.1",
             str(repo_root),
             str(results_root),
@@ -607,74 +610,6 @@ PY
     argv = argv_dump.read_text(encoding="utf-8")
     payload = env_dump.read_text(encoding="utf-8")
     assert "--root-name-contains" in argv
-    assert "olmo" in argv
-    assert '"LOCAL_RESULTS_SYNC_INTERVAL_SECONDS": "30"' in payload
-    assert '"LOCAL_RESULTS_SYNC_RSYNC_TIMEOUT_SECONDS": "300"' in payload
-
-
-def test_drain_qwen_wrapper_sets_filter_and_sync_defaults(tmp_path: Path) -> None:
-    repo_root = tmp_path / "repo"
-    repo_root.mkdir()
-    results_root = tmp_path / "results"
-    results_root.mkdir()
-    uv_stub = tmp_path / "uv"
-    argv_dump = tmp_path / "argv.txt"
-    env_dump = tmp_path / "env.json"
-    uv_stub.write_text(
-        f"""#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$@" > "{argv_dump}"
-python3 - <<'PY'
-from pathlib import Path
-import json
-import os
-
-Path(r"{env_dump}").write_text(
-    json.dumps(
-        {{
-            "LOCAL_RESULTS_SYNC_INTERVAL_SECONDS": os.environ.get(
-                "LOCAL_RESULTS_SYNC_INTERVAL_SECONDS"
-            ),
-            "LOCAL_RESULTS_SYNC_RSYNC_TIMEOUT_SECONDS": os.environ.get(
-                "LOCAL_RESULTS_SYNC_RSYNC_TIMEOUT_SECONDS"
-            ),
-            "DRAIN_QUICK_RESUME_SCRIPT": os.environ.get("DRAIN_QUICK_RESUME_SCRIPT"),
-        }},
-        indent=2,
-        sort_keys=True,
-    ),
-    encoding="utf-8",
-)
-PY
-""",
-        encoding="utf-8",
-    )
-    uv_stub.chmod(0o755)
-
-    env = os.environ.copy()
-    env["UV_BIN"] = str(uv_stub)
-    env["DRAIN_PLAN_ONLY"] = "1"
-    env["QWEN_QUICK_RESUME_SCRIPT"] = str(tmp_path / "quick_resume_stub.sh")
-
-    result = subprocess.run(
-        [
-            "bash",
-            "scripts/vast/drain_qwen_batches_from_ssh.sh",
-            "ssh -p 12345 root@127.0.0.1",
-            str(repo_root),
-            str(results_root),
-        ],
-        cwd=Path.cwd(),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    argv = argv_dump.read_text(encoding="utf-8")
-    payload = env_dump.read_text(encoding="utf-8")
-    assert "--root-name-contains" in argv
-    assert "qwen" in argv
+    assert family in argv.splitlines()
     assert '"LOCAL_RESULTS_SYNC_INTERVAL_SECONDS": "30"' in payload
     assert '"LOCAL_RESULTS_SYNC_RSYNC_TIMEOUT_SECONDS": "300"' in payload

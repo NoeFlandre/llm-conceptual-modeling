@@ -14,7 +14,7 @@ from llm_conceptual_modeling.common.hf_transformers import (
     _children_mapping,
     _parse_generated_json,
     _response_hit_generation_limit,
-    derive_context_window,
+    derive_context_window_from_input_length,
 )
 from llm_conceptual_modeling.common.hf_transformers._parse import (
     _looks_retryable_malformed_output,
@@ -265,9 +265,9 @@ def test_derive_context_window_rejects_prompt_that_would_overflow() -> None:
     tokenizer = _Tokenizer(model_max_length=12)
 
     with pytest.raises(ValueError, match="Prompt requires"):
-        derive_context_window(
+        derive_context_window_from_input_length(
             tokenizer=tokenizer,
-            prompt="one two three four five six",
+            input_token_count=6,
             max_new_tokens=4,
             safety_margin_tokens=4,
         )
@@ -1405,21 +1405,6 @@ def test_normalize_schema_response_wraps_children_mapping_and_recovers_labels() 
         "'First', 'Second'",
         schema_name="label_list",
     ) == ["First", "Second"]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ('{"Parent": ["Child", "Second"]}', {"Parent": ["Child", "Second"]}),
-        ('{"Parent": []}', None),
-        ("plain text", None),
-    ],
-)
-def test_recover_single_key_children_values(
-    text: str,
-    expected: dict[str, list[str]] | None,
-) -> None:
-    assert hf_transformers._recover_single_key_children_values(text) == expected
 
 
 @pytest.mark.parametrize(

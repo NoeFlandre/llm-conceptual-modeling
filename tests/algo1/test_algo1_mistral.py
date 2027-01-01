@@ -1,8 +1,6 @@
 import json
 from types import SimpleNamespace
 
-import httpx
-
 from llm_conceptual_modeling.algo1.mistral import (
     Method1PromptConfig,
     MistralChatClient,
@@ -178,56 +176,6 @@ def test_mistral_chat_client_calls_sdk_complete_with_expected_payload() -> None:
             },
         },
     }
-
-
-def test_mistral_chat_client_retries_transient_transport_errors() -> None:
-    calls = {"count": 0}
-
-    class FakeChat:
-        def complete(self, **kwargs: object) -> SimpleNamespace:
-            calls["count"] += 1
-            if calls["count"] < 3:
-                raise httpx.ConnectError("temporary network issue")
-            return _fake_chat_completion_response(
-                json.dumps({"edges": [{"source": "a", "target": "b"}]})
-            )
-
-    class FakeSDKClient:
-        def __init__(self) -> None:
-            self.chat = FakeChat()
-
-    client = MistralChatClient(
-        api_key="test-key",
-        model="mistral-small-2603",
-        sdk_client=FakeSDKClient(),
-    )
-
-    actual = client.complete_json(
-        prompt="generate edges",
-        schema_name="edge_list",
-        schema={
-            "type": "object",
-            "properties": {
-                "edges": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "source": {"type": "string"},
-                            "target": {"type": "string"},
-                        },
-                        "required": ["source", "target"],
-                        "additionalProperties": False,
-                    },
-                }
-            },
-            "required": ["edges"],
-            "additionalProperties": False,
-        },
-    )
-
-    assert actual == {"edges": [{"source": "a", "target": "b"}]}
-    assert calls["count"] == 3
 
 
 class FakeChatClient:
